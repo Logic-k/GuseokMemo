@@ -113,7 +113,7 @@ C:\Users\<사용자>\AppData\Local\GuseokMemo\guseok-memo.exe   앱
 - 앱이 하는 네트워크 접속은 **업데이트 확인**(공개 릴리스 저장소 GitHub Releases 의 `latest.json` 조회)과, 새 버전을 설치할 때의 내려받기뿐입니다.
   이때 GitHub 가 접속 IP 와 User-Agent 를 받습니다. 분석·광고·텔레메트리는 없습니다.
 - 문서: [사용권 계약(EULA)](docs/legal/EULA.md) · [개인정보 처리방침](docs/legal/PRIVACY.md) ·
-  [환불·청약철회 정책](docs/legal/REFUND.md) · [사업자 정보](docs/legal/BUSINESS.md) ·
+  [환불·청약철회 정책](docs/legal/REFUND.md) · [사업자 정보](docs/legal/business.json) ·
   [제3자 라이선스 고지](THIRD-PARTY-NOTICES.txt)
 - 앱 안에서는 설정 → **정보** 탭에서 버전, 사업자 정보와 위 문서를 볼 수 있습니다.
 

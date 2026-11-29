@@ -1,0 +1,25 @@
+# cargo deny — 라이선스 게이트. 허용 목록 밖의 라이선스(GPL·LGPL·AGPL 등 카피레프트 포함)가
+# 의존성에 들어오면 `cargo deny check licenses` 가 실패한다. CI(ci.yml)와 release.yml 에서 실행.
+# about.toml 의 accepted 목록과 함께 고친다.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+exclude-dev = true
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+
+[licenses.private]
+# 자체 크레이트(guseok-memo, publish = false)는 상용 EULA 를 따르므로 검사에서 뺀다.
+ignore = true

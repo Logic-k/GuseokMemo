@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "notices": "node scripts/gen-notices.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
