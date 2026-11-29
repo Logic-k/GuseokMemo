@@ -151,10 +151,10 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     chip.click();
     await save();
     const modeRaw = await invoke("load_store");
-    check("mode-ice", idx.mode === "ice" && modeRaw.includes('"mode":"ice"'), String(idx.mode));
+    check("mode-ice", idx.mode === "ice" && modeRaw.includes('"mode":"ice"') && chip.textContent === "고정", String(idx.mode) + "/" + chip.textContent);
     chip.click();
     await save();
-    check("mode-peek", idx.mode === "peek", String(idx.mode));
+    check("mode-peek", idx.mode === "peek" && chip.textContent === "자동", String(idx.mode) + "/" + chip.textContent);
 
     const win = getCurrentWindow();
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -345,7 +345,8 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
         restored.indexes[4].reminders[0].repeat === "none" &&
         restored.indexes[4].reminders[0].enabled === true &&
         restored.common.darkMode === "system" &&
-        restored.common.openKey === "ctrl_shift_m",
+        restored.common.openKey === "ctrl_shift_m" &&
+        restored.common.navKeys === "arrow", // v0.3 이하 store는 쓰던 이동 단축키를 유지
       `ids=${restored.indexes.map((i) => i.id).join(",")}`
     );
 
@@ -830,7 +831,9 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     {
       const sib = visibleIndexes()[0];
       state.common.lastIndexId = hTarget.id; // 숨긴 인덱스를 가리키게 둬 변경 관찰을 확실하게
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true }));
+      // 번호 열기 수식키는 이동 단축키 세트를 따른다(bracket: Ctrl+Alt, arrow: Ctrl).
+      const altKey = (state.common.navKeys || "bracket") !== "arrow";
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "1", code: "Digit1", ctrlKey: true, altKey, bubbles: true, cancelable: true }));
       const ctrlOk = await waitFor(() => state.common.lastIndexId === sib.id, 4000);
       check("hidden-ctrl-n-skip", ctrlOk && !!sib && sib.id !== hTarget.id, `lastId=${state.common.lastIndexId} want=${sib && sib.id}`);
     }

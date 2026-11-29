@@ -3,8 +3,7 @@
 ## 1. 무엇을 했나
 - `morluto/rea` 저장소의 `reverse-engineer-anything` 스킬 문서를 읽고, 그 절차(증거 기반·정적/런타임 구분·한계 명시)를 따랐습니다.
 - REA CLI 6.9.0 으로 **이 프로젝트의 릴리스 산출물(`dist/`)** 을 분석했습니다.
-  - 대상은 Peekom의 유료 바이너리가 아니라, 우리가 직접 만든 코드입니다.
-  - REA의 DISCLAIMER는 "proprietary software 복제, DRM/라이선스 우회"를 금지하므로, Peekom 바이너리는 분석하지 않았습니다.
+  - 대상은 우리가 직접 만든 코드뿐입니다. 다른 회사의 바이너리는 분석하지 않았습니다.
 
 ## 2. 실행 명령
 ```powershell
@@ -47,4 +46,3 @@ node <rea-agents>/scripts/rea.mjs analyze-javascript-application "D:\구석메�
 
 ## 6. 결론
 REA는 **"우리가 만든 산출물이 의도한 구성과 일치하는지" 검증하는 용도**로 사용했습니다.
-Peekom 기능 재현은 공개 문서/스크린샷 기반의 클린룸 재구현이며, 원본 코드·에셋을 복제하지 않았습니다.

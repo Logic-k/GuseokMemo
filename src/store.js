@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { THEMES } from "./themes.js";
+import { THEMES, DEFAULT_RATIO } from "./themes.js";
 
 export const APP_NAME = "구석메모";
 export const MAX_INDEXES = 10;
@@ -44,7 +44,7 @@ export const defaultIndex = (n = 1) => ({
   fontSize: 18,
   font: "system",
   opacity: 100,
-  ratio: "3:4",
+  ratio: DEFAULT_RATIO,
   mode: "peek",
   content: "",
   images: [],
@@ -71,7 +71,7 @@ const STARTERS = [
     title: "아이디어",
     theme: 3,
     content:
-      "<p>떠오른 생각을 바로 적어 두세요.</p><p><strong>Ctrl+Shift+M</strong> 으로 언제든 열 수 있습니다.</p>",
+      "<p>떠오른 생각을 바로 적어 두세요.</p><p><strong>Ctrl+Alt+G</strong> 로 언제든 열 수 있습니다.</p>",
   },
 ];
 
@@ -86,7 +86,10 @@ export const defaultState = () => {
       monitor: "auto",
       side: "right",
       mode: "mouse",
-      openKey: "ctrl_shift_m",
+      openKey: "ctrl_alt_g",
+      // 인덱스 이동 단축키 세트 — "bracket": Ctrl+Alt+[ / ] · Ctrl+Alt+1~0 (v0.4 기본),
+      // "arrow": Ctrl+Shift+↑ / ↓ · Ctrl+1~0 (v0.3 이하). 기존 store는 migrate가 "arrow"로 둔다.
+      navKeys: "bracket",
       searchKey: "ctrl_shift_f", // v2 — 검색 창 전역키 (R-01, D-1). 구 store는 common merge로 기본값 채움
       peekDelay: 350,
       toggleBy: "chip",
@@ -184,6 +187,8 @@ export function migrate(raw) {
   const base = defaultState();
   const s = { ...base, ...(raw && typeof raw === "object" ? raw : {}) };
   s.common = { ...base.common, ...(raw && raw.common ? raw.common : {}) };
+  // v0.3 이하 store(navKeys 없음)는 쓰던 이동 단축키(Ctrl+Shift+↑/↓, Ctrl+숫자)를 그대로 유지한다.
+  if (raw && raw.common && typeof raw.common.navKeys !== "string") s.common.navKeys = "arrow";
   if (!Array.isArray(s.indexes) || s.indexes.length === 0) s.indexes = base.indexes;
   const seen = new Set();
   s.indexes = s.indexes.slice(0, MAX_INDEXES).map((it, i) => {

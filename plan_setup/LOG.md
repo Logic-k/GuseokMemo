@@ -44,7 +44,7 @@
 - 원인: `step()`이 같은 인덱스로 `open()`을 호출 → `open()`의 토글 로직이 닫기로 해석.
 - 수정: `handles.js` — `next.id !== activeId`일 때만 `open()`.
 
-### BUG-07 빼꼼 모드가 커서 위를 무시하고 패널을 닫음 / 내보내기 대화상자 중 닫힘
+### BUG-07 자동 접힘 모드가 커서 위를 무시하고 패널을 닫음 / 내보내기 대화상자 중 닫힘
 - 원인 1: 창이 움직이지 않는 커서 아래에 나타나면 `mouseenter`가 발생하지 않아
   `pointerInside`가 false로 남아 peek 지연 후 닫힘.
 - 원인 2: 내보내기(`save`) 대화상자 동안 `busy`가 설정되지 않아 blur→자동 닫힘.
@@ -181,7 +181,7 @@
   또한 `pagehide` 플러시는 디스크에만 쓰고 emit 을 안 해, 닫힌 뒤 다른 창의
   stale state 저장이 마지막 편집을 되돌릴 수 있었음.
 - 원인 3 (자동 닫힘 잔존): `panel-open` 이 대기 중인 `closeTimer` 를 해제하지 않아
-  빼꼼 자동 닫힘 예약 상태로 재오픈하면 새 패널이 곧바로 닫힘.
+  자동 접힘 예약 상태로 재오픈하면 새 패널이 곧바로 닫힘.
 - 수정:
   - `render()`: `switched`(인덱스 id 변경) 시 포커스와 무관하게 `renderContent()` 강제.
   - `panel-open` 리스너: 전환 전 `idx.content = editor.innerHTML` 확정 +

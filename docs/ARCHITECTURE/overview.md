@@ -67,7 +67,7 @@ flowchart TB
 | 창 | 라벨 | 책임 | 생성/수명 |
 |---|---|---|---|
 | handles | `handles` | 스트립 렌더·드래그·스냅·인덱스 추가/삭제·열기 토글·부팅 업데이트 확인 | setup 생성, 상주 |
-| panel | `panel` | 리치텍스트 편집·이미지·체크리스트·빼꼼/얼음·내보내기·제목/투명도 | setup 생성, show/hide |
+| panel | `panel` | 리치텍스트 편집·이미지·체크리스트·자동 접힘/고정·내보내기·제목/투명도 | setup 생성, show/hide |
 | settings | `settings` | 공통/인덱스 설정·백업/복원·자동시작·업데이트 수동 확인 | setup 생성, show/hide(재사용) |
 | search | `search`(잠정) | 전체 검색 입력·결과 목록·점프 요청 — R-01 | setup 생성, show/hide — **형태(별도 창 vs 패널 내)는 DESIGN 결정** |
 

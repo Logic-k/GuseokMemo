@@ -31,8 +31,8 @@
           <div class="img-bar hidden" id="imgBar">
             <span style="opacity:.55;font-weight:700">비율</span>
             <button data-ratio="1:1">1:1</button>
-            <button data-ratio="4:3">4:3</button>
-            <button data-ratio="3:4">3:4</button>
+            <button data-ratio="3:2">3:2</button>
+            <button data-ratio="2:3">2:3</button>
             <button data-ratio="16:9">16:9</button>
             <span style="opacity:.55;font-weight:700;margin-left:4px">크기</span>
             <input type="range" id="imgScale" min="50" max="150" step="5" value="100" />
@@ -40,7 +40,7 @@
           </div>
 
           <div class="toolbar" id="toolbar">
-            <button class="mode-chip" id="modeChip" title="빼꼼 / 얼음 모드">빼꼼</button>
+            <button class="mode-chip" id="modeChip" title="자동 접힘 / 고정 전환">자동</button>
             <button class="tb letter" id="btnFont" title="글자 크기 / 투명도">A·</button>
             <div class="tb-sep"></div>
             <button class="tb letter" data-cmd="bold" title="굵게 (Ctrl+B)" style="font-weight:800">B</button>
@@ -78,7 +78,7 @@
             <button id="fontPlus">＋</button>
             <div class="fp-sep"></div>
             <span class="fp-label">투명도</span>
-            <input type="range" id="opacityRange" min="25" max="100" step="5" value="100" />
+            <input type="range" id="opacityRange" min="20" max="100" step="5" value="100" />
             <span id="opacityVal">100%</span>
           </div>
           <div class="rem-pop hidden" id="remPop">
