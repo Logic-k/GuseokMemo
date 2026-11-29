@@ -27,6 +27,10 @@ const KEY_PREFIX: &str = "GSM1";
 const SIGN_CONTEXT: &[u8] = b"guseok-memo/license/v1\0";
 /// 키 본문(디코드 후) 최대 길이 — 붙여넣기 실수로 거대한 입력이 와도 바로 거른다.
 const MAX_KEY_BYTES: usize = 1024;
+/// 디코드 전 본문(base32 문자) 상한 — MAX_KEY_BYTES를 base32로 늘린 길이.
+const MAX_KEY_CHARS: usize = (MAX_KEY_BYTES * 8).div_ceil(5);
+/// 붙여넣기 원문 상한 — 공백·줄바꿈·하이픈 여유를 둬도 이보다 길면 정규화 전에 거른다.
+const MAX_KEY_TEXT: usize = MAX_KEY_CHARS * 2 + 64;
 /// 발급용 공개 키(raw 32바이트, hex). 짝이 되는 개인 키는 저장소 밖에만 있다 —
 /// tools/license/README.md의 keygen 절차로 교체한다.
 const PUBLIC_KEY_HEX: &str = "f1074535cc9e1360b46f1c8816ff6de7d7a82cd46d954dd568ebf79c29dcde36";
@@ -160,7 +164,14 @@ fn check_reference(r: &str) -> Result<(), KeyError> {
 /// 키 문자열을 검증해 payload를 돌려준다. 서명이 먼저다 — 서명이 맞지 않는 바이트는
 /// JSON으로 해석조차 하지 않는다.
 pub fn verify_key(text: &str, pubkey: &VerifyingKey, app_major: u32) -> Result<Payload, KeyError> {
+    // 길이는 할당(정규화·디코드) 전에 먼저 본다 — 거대한 붙여넣기를 바로 거른다.
+    if text.len() > MAX_KEY_TEXT {
+        return Err(KeyError::Malformed);
+    }
     let body = key_body(text).ok_or(KeyError::Malformed)?;
+    if body.len() > MAX_KEY_CHARS {
+        return Err(KeyError::Malformed);
+    }
     let raw = BASE32_NOPAD
         .decode(body.as_bytes())
         .map_err(|_| KeyError::Malformed)?;
@@ -542,6 +553,34 @@ mod tests {
     }
 
     #[test]
+    fn non_canonical_base32_trailing_bits_rejected() {
+        // 같은 바이트로 디코드될 수 있는 다른 표기(꼬리 비트 ≠ 0)는 받지 않는다.
+        let sk = signer(7);
+        // 꼬리 비트가 생기는 길이(본문 길이 mod 8 ≠ 0)의 payload를 고른다.
+        let body = (1..8)
+            .map(|n| {
+                key_body(&make_key(
+                    &sk,
+                    payload_json("pro", &format!("o:{}", "A".repeat(n))).as_bytes(),
+                ))
+                .unwrap()
+            })
+            .find(|b| !b.len().is_multiple_of(8))
+            .expect("some payload length leaves trailing bits");
+        assert!(verify_key(&format!("GSM1-{body}"), &sk.verifying_key(), 0).is_ok());
+        const B32: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        let last = B32
+            .iter()
+            .position(|&c| c == *body.as_bytes().last().unwrap())
+            .unwrap();
+        let alt = format!("GSM1-{}{}", &body[..body.len() - 1], B32[last ^ 1] as char);
+        assert_eq!(
+            verify_key(&alt, &sk.verifying_key(), 0),
+            Err(KeyError::Malformed)
+        );
+    }
+
+    #[test]
     fn paste_tolerant_whitespace_case_and_dashes() {
         let sk = signer(7);
         let k = good_key(&sk);
@@ -614,7 +653,8 @@ mod tests {
             "GSM2-AAAAAAAA",
             "GSM1-!!!!",
             "GSM1-AAAAAAAA",                       // 너무 짧음(서명 길이 이하)
-            &format!("GSM1-{}", "A".repeat(4000)), // 너무 김
+            &format!("GSM1-{}", "A".repeat(4000)), // 너무 김(정규화 전 원문 상한)
+            &format!("GSM1-{}", "A".repeat(MAX_KEY_CHARS + 8)), // 디코드 전 본문 상한
             &format!("GSM1-{}", "A".repeat(105)),  // base32 길이 규칙 위반
         ] {
             assert_eq!(

@@ -43,7 +43,10 @@ function b32encode(buf) {
   return out;
 }
 
+// 앱(data-encoding BASE32_NOPAD)과 같은 엄격 규칙: 길이 나머지(mod 8)가 1·3·6이면 무효,
+// 남는 꼬리 비트가 0이 아니면 무효 — 같은 바이트의 다른 표기를 받아들이지 않는다.
 function b32decode(str) {
+  if ([1, 3, 6].includes(str.length % 8)) throw new Error("base32 길이가 올바르지 않음");
   let bits = 0;
   let value = 0;
   const out = [];
@@ -57,7 +60,25 @@ function b32decode(str) {
       bits -= 8;
     }
   }
+  if (bits > 0 && (value & ((1 << bits) - 1)) !== 0) throw new Error("base32 꼬리 비트가 0이 아님(비정규 표기)");
   return Buffer.from(out);
+}
+
+// license.rs verify_key의 payload 검사와 같은 규칙. 문제 목록을 돌려준다(비면 유효).
+export function payloadProblems(p) {
+  const out = [];
+  if (!p || typeof p !== "object") return ["payload가 JSON 객체가 아님"];
+  if (!Number.isInteger(p.schema) || p.schema < 1 || p.schema > KEY_SCHEMA) out.push(`schema ${p.schema} 미지원`);
+  if (p.product !== PRODUCT) out.push(`product ${p.product}`);
+  if (p.plan !== "pro" && p.plan !== "legacy") out.push(`plan ${p.plan}`);
+  const ref = typeof p.ref === "string" ? p.ref : "";
+  if (ref.includes("@")) out.push("ref에 이메일 평문");
+  else if (!/^e:[0-9a-f]{64}$/.test(ref) && !/^o:[A-Za-z0-9_.#-]{1,64}$/.test(ref)) out.push(`ref ${ref}`);
+  const m = typeof p.issued === "string" ? p.issued.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+  if (!m || +m[1] < 2024 || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) out.push(`issued ${p.issued}`);
+  if (!Number.isInteger(p.seats) || p.seats < 1 || p.seats > 99) out.push(`seats ${p.seats}`);
+  if (!Number.isInteger(p.max_major) || p.max_major < 0) out.push(`max_major ${p.max_major}`);
+  return out;
 }
 
 function parseArgs(argv) {
@@ -209,14 +230,30 @@ function verify(opts) {
   const pub = crypto.createPublicKey({ key: spki, format: "der", type: "spki" });
   const body = text.replace(/[\s-]/g, "").toUpperCase();
   if (!body.startsWith(KEY_PREFIX)) fail("GSM1 키가 아닙니다");
-  const raw = b32decode(body.slice(KEY_PREFIX.length));
-  if (raw.length <= 64) fail("키가 너무 짧습니다");
+  let raw;
+  try {
+    raw = b32decode(body.slice(KEY_PREFIX.length));
+  } catch (e) {
+    fail(e.message);
+  }
+  if (raw.length <= 64 || raw.length > 1024) fail("키 길이가 올바르지 않습니다");
   const payload = raw.subarray(0, raw.length - 64);
   const sig = raw.subarray(raw.length - 64);
   const ok = crypto.verify(null, Buffer.concat([SIGN_CONTEXT, payload]), pub, sig);
   console.log(ok ? "서명 유효" : "서명 무효");
   console.log(payload.toString("utf8"));
-  process.exit(ok ? 0 : 2);
+  if (!ok) process.exit(2);
+  // 서명이 맞아도 앱이 거부할 payload면 실패로 본다(앱 검증과 같은 규칙).
+  let parsed = null;
+  try {
+    parsed = JSON.parse(payload.toString("utf8"));
+  } catch {}
+  const problems = payloadProblems(parsed);
+  if (problems.length) {
+    console.log("payload 무효: " + problems.join(", "));
+    process.exit(3);
+  }
+  console.log("payload 유효");
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
