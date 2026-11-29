@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+# 초안 — packaging/winget/README.md 참고. 서명된 릴리스가 나온 뒤 버전·URL·해시를 채워 winget-pkgs 에 PR 한다.
+PackageIdentifier: Guseok.GuseokMemo
+PackageVersion: 0.3.2
+DefaultLocale: ko-KR
+ManifestType: version
+ManifestVersion: 1.9.0

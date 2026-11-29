@@ -5,7 +5,7 @@
 //  - npm : `npm ls --omit=dev` 의 런타임 패키지(앱 번들에 들어가는 것)와, Vite 가 번들에 넣는 런타임 헬퍼.
 // 사용: npm run notices            → 저장소 루트의 THIRD-PARTY-NOTICES.txt 를 다시 쓴다
 //       npm run notices -- --check → 다시 만든 내용이 커밋된 파일과 다르면 실패(exit 1)
-// 필요: cargo-about 0.9 이상 (`cargo install cargo-about --locked --features cli` 또는 릴리스 바이너리).
+// 필요: cargo-about 0.9.3 (CI 와 같은 버전 — 버전이 다르면 --check 결과가 달라질 수 있다).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

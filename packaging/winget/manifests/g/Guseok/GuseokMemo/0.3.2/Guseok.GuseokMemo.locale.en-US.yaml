@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.9.0.schema.json
+PackageIdentifier: Guseok.GuseokMemo
+PackageVersion: 0.3.2
+PackageLocale: en-US
+Publisher: "〔operator: publisher name, same as the code-signing certificate〕"
+PackageName: GuseokMemo
+License: Proprietary (Free + Pro)
+ShortDescription: Local-only edge memo app for Windows, opened from index tabs on the screen edge
+Description: |-
+  Click an index tab on the screen edge to open a memo. Full-text search, reminders,
+  sync-folder storage with conflict copies, templates and snippets. Memos stay on your PC.
+Tags:
+  - memo
+  - notes
+  - productivity
+ManifestType: locale
+ManifestVersion: 1.9.0

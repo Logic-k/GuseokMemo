@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: Guseok.GuseokMemo
+PackageVersion: 0.3.2
+PackageLocale: ko-KR
+Publisher: "〔운영자 입력: 게시자(코드 서명 인증서의 이름과 같게)〕"
+PublisherUrl: "〔운영자 입력: 판매·소개 페이지 URL〕"
+PublisherSupportUrl: "〔운영자 입력: 지원 페이지 또는 mailto:〕"
+PrivacyUrl: "〔운영자 입력: 개인정보 처리방침 URL〕"
+PackageName: 구석메모
+PackageUrl: https://github.com/Logic-k/GuseokMemo-releases
+License: Proprietary (Free + Pro)
+LicenseUrl: "〔운영자 입력: EULA 공개 URL〕"
+Copyright: © 2026 구석메모. All rights reserved.
+ShortDescription: 화면 구석의 인덱스 손잡이로 여는 로컬 전용 메모 앱
+Description: |-
+  화면 가장자리 인덱스 손잡이를 누르면 메모가 열리는 Windows 메모 앱입니다.
+  전체 검색, 리마인더, 저장 폴더 동기화와 충돌본 보관, 템플릿·스니펫을 제공하며
+  메모는 내 PC(또는 내가 고른 폴더)에만 저장되고 외부로 전송되지 않습니다.
+Moniker: guseokmemo
+Tags:
+  - memo
+  - notes
+  - sticky-notes
+  - productivity
+  - reminder
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
