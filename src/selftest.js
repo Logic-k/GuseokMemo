@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow, getAllWindows } from "@tauri-apps/api/window";
-import { state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
+import { state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES, SCHEMA_VERSION, trashIndex, restoreFromTrash, retentionPolicy } from "./store.js";
+import { logError } from "./diag.js";
 import { setReminder, removeReminder, setReminderEnabled, reminderStatus, toastEnqueue, TOAST_MAX } from "./reminders.js";
 import { getLayout, panelRect } from "./layout.js";
 import { extractText, search } from "./search.js";
@@ -296,7 +297,7 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     const mv = migrate(v1);
     check(
       "migrate-v1-to-v2",
-      mv.version === 2 &&
+      mv.version === SCHEMA_VERSION &&
         mv.common.darkMode === "system" &&
         mv.common.notifyMethod === "panel" &&
         Array.isArray(mv.templates) &&
@@ -331,7 +332,7 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     Object.assign(restored, mb); // settings.js restore()의 Object.assign(state, migrate(parsed))와 동일 경로
     check(
       "migrate-old-backup",
-      restored.version === 2 &&
+      restored.version === SCHEMA_VERSION &&
         restored.indexes.length === 5 &&
         restored.indexes[0].content === "<p>보존</p>" &&
         restored.indexes[0].fontSize === 18 &&
@@ -411,7 +412,7 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     const reup = migrate(downSaved);
     check(
       "downgrade-reupgrade-roundtrip",
-      reup.version === 2 &&
+      reup.version === SCHEMA_VERSION &&
         reup.templates[0].id === "utd" &&
         reup.snippets[0].id === "usd" &&
         reup.futureTop?.keep === "me" &&
@@ -1057,6 +1058,133 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     }
     // 구버전 store는 common merge로 searchKey 기본값을 채운다 (마이그레이션 불필요 경로).
     check("migrate-searchkey-default", migrate({ version: 2, indexes: [{ id: "x1", title: "x" }] }).common.searchKey === "ctrl_shift_f");
+
+    // --- 휴지통 (trust c2) ---
+    // live state에 임시 인덱스를 넣어 지우고(→ trash, 디스크 반영) 되살린다. 10개 한도 거절도
+    // 본다. 임시 항목은 끝에서 걷어내고, panel.js 종료 복원이 trash까지 한 번 더 되돌린다.
+    const trashBefore = Array.isArray(state.trash) ? [...state.trash] : [];
+    if (state.indexes.length < MAX_INDEXES) {
+      const probe = {
+        ...defaultIndex(state.indexes.length + 1),
+        id: "trashprobe",
+        title: "휴지통QA",
+        content: "<p>TRASH_BODY</p>",
+        images: [{ src: "data:image/png;base64,x", ratio: "1:1", scale: 100 }],
+        reminders: [{ id: "rtp1", at: "2099-01-01T09:00", repeat: "none", note: "", enabled: false, lastFiredAt: null }],
+      };
+      state.indexes.push(probe);
+      const entry = trashIndex("trashprobe");
+      await save();
+      const disk = JSON.parse(await invoke("load_store"));
+      const onDisk = (disk.trash || []).find((e) => e.id === (entry && entry.id));
+      check(
+        "trash-move",
+        !!entry &&
+          disk.version === SCHEMA_VERSION &&
+          !(disk.indexes || []).some((i) => i.id === "trashprobe") &&
+          !!onDisk &&
+          onDisk.index.content === "<p>TRASH_BODY</p>" &&
+          onDisk.index.images.length === 1 &&
+          onDisk.index.reminders[0].id === "rtp1" &&
+          Number.isFinite(Date.parse(onDisk.deletedAt)),
+        `entry=${entry && entry.id} onDisk=${!!onDisk} v=${disk.version}`
+      );
+      const fillers = [];
+      while (state.indexes.length < MAX_INDEXES) {
+        const f = { ...defaultIndex(state.indexes.length + 1), id: "trashfill" + fillers.length };
+        fillers.push(f.id);
+        state.indexes.push(f);
+      }
+      const rFull = restoreFromTrash(entry.id);
+      check("trash-restore-full", rFull.ok === false && rFull.reason === "full" && state.trash.some((e) => e.id === entry.id), JSON.stringify(rFull));
+      state.indexes = state.indexes.filter((i) => !fillers.includes(i.id));
+      const r = restoreFromTrash(entry.id);
+      await save();
+      const disk2 = JSON.parse(await invoke("load_store"));
+      const back = (disk2.indexes || []).find((i) => i.id === "trashprobe");
+      check(
+        "trash-restore",
+        r.ok === true &&
+          !!back &&
+          back.content === "<p>TRASH_BODY</p>" &&
+          back.images.length === 1 &&
+          back.reminders[0].id === "rtp1" &&
+          !(disk2.trash || []).some((e) => e.id === entry.id),
+        `ok=${r.ok} back=${!!back}`
+      );
+      state.indexes = state.indexes.filter((i) => i.id !== "trashprobe");
+      state.trash = trashBefore;
+      await save();
+    } else {
+      check("trash-move", true, `skipped: ${MAX_INDEXES} indexes`);
+      check("trash-restore-full", true, "skipped");
+      check("trash-restore", true, "skipped");
+    }
+    // 30일 정리 — Rust retention.rs 정책을 JS가 읽어 쓰는지까지 본다(14개·30일).
+    const pol = retentionPolicy();
+    const nowMs = Date.now();
+    const purged = migrate({
+      version: 3,
+      indexes: [{ id: "pg1", title: "p" }],
+      trash: [
+        { id: "xold", deletedAt: new Date(nowMs - 31 * 86400000).toISOString(), index: { id: "old" } },
+        { id: "xnew", deletedAt: new Date(nowMs - 29 * 86400000).toISOString(), index: { id: "new" } },
+      ],
+    });
+    check(
+      "trash-purge-30d",
+      !!pol && pol.trashDays === 30 && pol.snapshotKeep === 14 && purged.trash.length === 1 && purged.trash[0].id === "xnew",
+      `policy=${JSON.stringify(pol)} kept=${purged.trash.map((e) => e.id).join(",")}`
+    );
+
+    // --- 스냅샷 (trust c1) — 목록 형식 + 이번 실행의 시작 스냅샷 기록 ---
+    // selftest는 스냅샷을 새로 만들지 않는다(실사용자 이력·보존 칸을 테스트 데이터로 채우지 않게).
+    let snaps = null;
+    try {
+      snaps = await invoke("list_snapshots");
+    } catch {}
+    const snapNameOk = (n) => /^store-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(-\d+)?\.json$/.test(n);
+    check(
+      "snapshot-list",
+      Array.isArray(snaps) &&
+        snaps.every((sn) => snapNameOk(sn.name) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(sn.createdAt)) &&
+        snaps.length <= (pol ? pol.snapshotKeep + 1 : 15) &&
+        snaps.every((sn, i) => i === 0 || snaps[i - 1].createdAt >= sn.createdAt), // 최신 먼저
+      `n=${snaps ? snaps.length : "ERR"} newest=${snaps && snaps[0] ? snaps[0].name : "-"}`
+    );
+    // 이번 실행의 시작 기록(qa 로그의 마지막 "startup :: v…") 뒤에 시작 스냅샷 결과가 있어야 한다.
+    const qaNow = await readQa();
+    const lastBoot = qaNow.lastIndexOf("startup :: v");
+    const bootTail = lastBoot >= 0 ? qaNow.slice(lastBoot) : "";
+    check(
+      "snapshot-on-start",
+      /snapshot :: startup (wrote|skip unchanged|skip no store)/.test(bootTail),
+      bootTail.split("\n").find((l) => l.includes("snapshot :: startup")) || "no startup snapshot line"
+    );
+    const health = await invoke("store_health").catch(() => null);
+    check("store-health-ok", !!health && health.status === "ok", JSON.stringify(health));
+
+    // --- 진단 (trust c3) — 문자열 구성·JS 오류 기록·사용자명 가림·본문 인용 가림 ---
+    const probeId = "diag-probe-" + Math.random().toString(36).slice(2, 8);
+    logError(`${probeId} "SECRET_MEMO_TEXT"`);
+    await sleep(150);
+    const diag2 = await invoke("diagnostics_text").catch((e) => "ERR " + e);
+    const probeLine = diag2.split("\n").find((l) => l.includes(probeId)) || "";
+    check(
+      "diag-text",
+      diag2.startsWith("구석메모 진단 정보") &&
+        /앱 버전: \d+\.\d+\.\d+ \(/.test(diag2) &&
+        /Windows: Windows/.test(diag2) &&
+        /데이터 폴더: \S/.test(diag2) &&
+        /--- 최근 로그 \d+줄 ---/.test(diag2),
+      diag2.split("\n").slice(0, 4).join(" | ")
+    );
+    check(
+      "diag-js-error-logged",
+      probeLine.includes("ERROR js:panel ::") && !diag2.includes("SECRET_MEMO_TEXT"),
+      probeLine.slice(0, 120)
+    );
+    check("diag-path-masked", !/[A-Za-z]:[\\/]Users[\\/](?!<user>)[^\\/%\s]+[\\/]/i.test(diag2), (diag2.match(/데이터 폴더: .*/) || [""])[0]);
 
     // --- 템플릿 선택 창 · 스니펫 팝오버 (phase-05-task-04, R-06, D-5) ---
     // pick 창은 setup에서 미리 생성되고 place_pick 커맨드로 show/hide된다 —

@@ -1,6 +1,6 @@
 ---
 topic: 구석메모 다음 개발 사이클 기술 결정
-updated: 2026-11-18
+updated: 2026-11-30
 status: draft — 일부 잠정(TD-09/10), OQ 의존 표시
 inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
 ---
@@ -28,6 +28,7 @@ inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
 | TD-11 | `rust-version` → "1.90" 갱신 | 확정 |
 | TD-12 | 테스트: selftest + CDP 유지 (wdio/Playwright 이관 보류) | 확정 |
 | TD-13 | 게이트 순서: npm build → fmt → clippy → test → selftest+CDP | 확정 |
+| TD-14 | 데이터 신뢰성: 스냅샷·휴지통(스키마 v3)·손상본 보호·진단 로그 | 확정 (mission-1 trust) |
 
 ---
 
@@ -189,6 +190,34 @@ inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
   7. task_validation — 비상속 별도 세션 독립 검증(Loop 단계).
 - **근거**: q04 §D — 실제 Tauri CI 표준 순서 + generate_context! 전제.
 - **주의**: debug exe는 devUrl(localhost:5183)을 로드 — selftest 전 vite 필수(기존 LOG 참조).
+
+## TD-14 데이터 신뢰성 — 스냅샷·휴지통·손상본 보호·진단 로그 (mission-1 trust)
+
+- **스냅샷**(`snapshot.rs`): 시작 시 1회 + 실행 중 24시간마다 store.json을
+  `<저장 폴더>/snapshots/store-<로컬시각>.json`으로 바이트 그대로 복사(tmp+fsync→rename).
+  JSON 객체로 파싱되지 않는 저장본은 찍지 않고, 직전 스냅샷과 내용이 같으면 생략한다
+  (재시작이 잦아도 보존 칸이 같은 내용으로 차지 않게). 보존은 이름 패턴 일치 파일 중 최신
+  N개(기본 14). 복원은 대상 검증 → 현재 상태 스냅샷(실패 시 중단) → `write_store`(save_store와
+  같은 원자적 쓰기·브로드캐스트 src `"restore"`·스케줄 갱신). 폴더 지정(TD-05)을 바꾸면 이전
+  폴더의 스냅샷은 그 자리에 남는다(충돌본과 같은 콜드 백업).
+- **휴지통**(store.js, `SCHEMA_VERSION` 3): 인덱스 삭제 = 최상위 `trash[]`로 이동
+  (`{ id, deletedAt(UTC ISO), index }`). 로드(migrate) 시 보관 일수(기본 30) 지난 항목을
+  정리하고 상주 창(handles)이 그 결과를 저장한다. 복원은 10개 한도 검사. v2 앱은 미래 버전
+  파일의 미지 키를 spread로 보존하므로 다운그레이드해도 `trash`가 사라지지 않는다(TD-10).
+- **보존 정책 단일 정의**: `retention.rs`(`snapshotKeep`·`trashDays`) — JS는 `retention_policy`
+  로 읽고, 못 읽으면 휴지통 기한 정리를 하지 않는다. license 노드가 Free/Pro 값을 여기에 연결한다.
+- **손상본 보호(T-1)**: 저장 직전 현재 store.json이 정상일 때만 `.bak`로 복사하고, 손상본은
+  `store.corrupt-<시각>.json`으로 보관한다(정상 .bak를 손상본이 밀어내던 결함). 부팅 시 손상을
+  만나면 .bak → 최신 유효 스냅샷 순으로 복구하고, 복구할 곳이 없으면 store.json을 그대로 둔 채
+  저장을 막는다(`store_health`, 설정 › 저장 배너·'새로 시작'). tmp 파일은 모두 `sync_all` 뒤
+  rename(T-3).
+- **진단 로그**(`diag.rs`): `app_log_dir/guseok-memo.log`, 1MB 회전 × 3개. panic hook(스레드·위치·
+  메시지·백트레이스 앞 30줄), Rust 오류 지점, JS `error`/`unhandledrejection`·저장 실패(창당
+  50줄, 큰따옴표 인용 가림). 경로의 사용자 프로필·사용자명은 `%USERPROFILE%`·`<user>`로 가리고
+  메모 본문·제목은 쓰지 않는다. 네트워크 전송 없음 — '진단 정보 복사'(Win32 클립보드)만 밖으로
+  나가는 길이다. 각 줄은 QA 로그에도 같은 `tag :: msg` 형식으로 남아 기존 selftest 관찰을 유지.
+- **검증**: `cargo test`(스냅샷 보존·복원 바이트 일치·손상 복구·회전·마스킹), `npm test`(v1/v2
+  fixture → v3 무손실·30일 정리), selftest 휴지통·스냅샷·진단 케이스, 격리 후보 앱 CDP e2e.
 
 ## 미해소 의존
 

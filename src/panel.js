@@ -1017,6 +1017,7 @@ async function boot() {
         const snap = JSON.parse(snapshot);
         state.indexes = snap.indexes;
         state.common = snap.common;
+        state.trash = snap.trash; // 휴지통 selftest 케이스가 옮긴 항목도 되돌린다
         idx = state.indexes.find((i) => i.id === target.id) || visibleIndexes()[0] || state.indexes[0];
         testing = false;
         selImg = -1;

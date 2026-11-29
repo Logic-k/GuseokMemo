@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, emitTo } from "@tauri-apps/api/event";
+import { emit, listen, emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { state, initStore, saveStore, indexById, activeIndex, defaultIndex, applyTheme, MAX_INDEXES, visibleIndexes, ensureOneVisible, setIndexHidden as setIndexHiddenCore } from "./store.js";
+import { state, initStore, saveStore, indexById, activeIndex, defaultIndex, applyTheme, MAX_INDEXES, visibleIndexes, setIndexHidden as setIndexHiddenCore, trashIndex } from "./store.js";
 import { applyTemplate } from "./templates.js";
 import { THEMES } from "./themes.js";
 import { getLayout, panelRect, STRIP_W } from "./layout.js";
@@ -121,10 +121,9 @@ async function addIndex(templateId = null) {
 async function removeIndex(id) {
   if (state.indexes.length <= 1) return;
   const wasActive = activeId === id;
-  state.indexes = state.indexes.filter((i) => i.id !== id);
-  // R-07 — 표시 중이던 마지막 인덱스를 지우면 남은 첫 인덱스를 자동 표시해 전부 숨김을 막는다.
-  ensureOneVisible();
-  if (state.common.lastIndexId === id) state.common.lastIndexId = (visibleIndexes()[0] || state.indexes[0]).id;
+  // v3 — 영구 삭제가 아니라 휴지통 이동(설정 › 저장에서 보존 기간 안에 복원). 전부 숨김
+  // 방지·lastIndexId 폴백도 코어가 맡는다.
+  if (!trashIndex(id)) return;
   if (pendingDelete) {
     clearTimeout(pendingDelete.timer);
     pendingDelete = null;
@@ -397,6 +396,36 @@ function pushToast(item) {
   syncToastWindow();
 }
 
+/* ---------------- 저장 경고 (T-7) · 저장 파일 복구 알림 (T-1) ---------------- */
+
+// 일반 알림 토스트 — 충돌 토스트와 같은 큐·모양(kind:"notice"). 클릭하면 설정 › 저장을 연다.
+function showNotice(id, title, badge, note) {
+  pushToast({ kind: "notice", reminderId: "notice:" + id, indexId: null, action: "storage", title, badge, note });
+}
+
+async function openStorageSettings() {
+  await invoke("open_settings").catch(() => {});
+  emit("guseok://open-tab", { tab: "storage" }).catch(() => {});
+}
+
+// 부팅 복구 결과 — 손상 store.json을 백업에서 되살렸거나(recovered), 되살릴 곳이 없어
+// 저장을 멈췄으면(blocked) 알린다. blocked는 설정 › 저장을 바로 열어 선택지를 보여준다.
+async function announceStoreHealth() {
+  let h = null;
+  try {
+    h = await invoke("store_health");
+  } catch {
+    return;
+  }
+  if (!h || h.status === "ok") return;
+  if (h.status === "recovered") {
+    showNotice("store-recovered", "저장 파일을 백업에서 복구했어요", "복구", `손상된 파일은 ${h.quarantined || "따로"} 보관했어요 · 복구 원본: ${h.source || "-"}`);
+  } else if (h.status === "blocked") {
+    showNotice("store-blocked", "저장 파일이 손상돼 저장을 멈췄어요", "저장 중지", "설정 › 저장에서 스냅샷·백업으로 복원하거나 새로 시작하세요");
+    await openStorageSettings();
+  }
+}
+
 /* ---------------- 동기 충돌 통지 (OQ-03 = 충돌본 보관) ---------------- */
 //
 // 미저장 편집을 들고 있던 창이 외부 변경을 적용하면 guseok://conflict를 쏜다.
@@ -474,8 +503,9 @@ async function boot() {
 
   // 토스트 창의 사용자 행동 — 열기(클릭), 개별 닫기(×), 전체 닫기(Esc), 준비 통지.
   await listen("guseok://toast-open", async (e) => {
-    const { indexId, reminderId } = e.payload || {};
+    const { indexId, reminderId, action } = e.payload || {};
     if (reminderId) dismissToast(reminderId);
+    if (action === "storage") return openStorageSettings();
     if (!indexId) return;
     if (indexId !== activeId) await open(indexId); // 이미 그 메모가 열려 있으면 그대로 둔다
   });
@@ -489,6 +519,13 @@ async function boot() {
   // 동기 충돌 통지 (OQ-03) — 어느 창이든 미저장 편집 위로 외부 변경을 적용하면
   // 이 이벤트가 온다. 토스트 표시는 이 창이 대표로 담당하고 qa 로그가 정본이다.
   await listen("guseok://conflict", (e) => showConflictToast(e.payload || {}));
+
+  // T-7 — 어느 창이든 저장이 실패하면(디스크 가득 참·권한·점유·손상 차단) 이 창이 알린다.
+  await listen("guseok://save-failed", (e) => {
+    const err = String((e.payload && e.payload.error) || "").slice(0, 80);
+    showNotice("save-failed", "변경 내용을 저장하지 못했어요", "저장 실패", err || "진단 정보를 확인해주세요");
+  });
+  announceStoreHealth();
 
   await listen("guseok://panel-open", (e) => {
     activeId = e.payload?.id || null;

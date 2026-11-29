@@ -2,11 +2,25 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { THEMES } from "./themes.js";
+import { logError } from "./diag.js";
 
 export const APP_NAME = "구석메모";
 export const MAX_INDEXES = 10;
 // store.json 스키마 버전 — TD-03: 기존 `version` 키 재사용, migrate()의 단계 연쇄 대상.
-export const SCHEMA_VERSION = 2;
+// v3 — 최상위 trash[] (삭제한 인덱스 보관).
+export const SCHEMA_VERSION = 3;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// 보존 정책 { snapshotKeep, trashDays } — 단일 정의는 Rust retention.rs이고 initStore가
+// retention_policy로 한 번 읽는다. 읽기 전·실패 시에는 null이라 휴지통 기한 정리를
+// 하지 않는다(영구 삭제 쪽이 기본값이 되지 않게).
+let policy = null;
+export const retentionPolicy = () => policy;
+
+// v3 — 휴지통 항목: 삭제한 인덱스 전체(본문·이미지·리마인더) + 삭제 시각(UTC ISO).
+// id는 휴지통 항목 고유값(같은 인덱스를 여러 번 지웠다 되살려도 구분된다).
+const trashUid = () => "x" + Math.random().toString(36).slice(2, 8);
 
 // v2 — 리마인더 원소 기본형 (ARCH §5, R-02/03). at은 로컬 ISO 문자열(반복이면 다음 발생 시각).
 export const defaultReminder = () => ({
@@ -113,6 +127,7 @@ export const defaultState = () => {
       { id: "snip3", name: "일시", text: "{datetime}", builtin: true },
       { id: "snip4", name: "작성일", text: "작성일: {iso}", builtin: true },
     ],
+    trash: [], // v3 — 삭제한 인덱스 ({ id, deletedAt, index }), 보존 정책 일수 뒤 로드 시 정리
   };
 };
 
@@ -178,20 +193,49 @@ const STEPS = {
           .map((sn) => ({ ...defaultSnippet(), ...sn }))
       : base.snippets;
   },
+  // v2 → v3: 최상위 trash[] (형식 정규화·기한 정리는 버전과 무관하게 normalizeTrash가 맡는다)
+  2(s) {
+    if (!Array.isArray(s.trash)) s.trash = [];
+  },
 };
 
-export function migrate(raw) {
+// 인덱스 한 개의 정규화 — migrate와 휴지통 복원이 같은 규칙을 쓴다.
+function normalizeIndex(it, n) {
+  const d = defaultIndex(n);
+  const item = it && typeof it === "object" ? it : {};
+  // R-07 — hidden은 strict boolean 계약: v2 파일에서도 literal true만 숨김으로
+  // 인정한다("yes"/1 같은 이형 값은 표시로 정규화 — 모든 필터가 `=== true` 기준).
+  return { ...d, ...item, images: Array.isArray(item.images) ? item.images : [], hidden: item.hidden === true };
+}
+
+// 휴지통 정규화 + 기한 정리 — 인덱스 객체가 없는 항목(복원할 데이터 없음)은 버리고,
+// deletedAt이 없거나 깨졌으면 지금부터 기한을 센다(날짜를 모르는 항목을 바로 지우지 않는다).
+// trashDays(보존 정책)가 없으면 기한 정리는 하지 않는다.
+export function normalizeTrash(list, { now = Date.now(), trashDays = policy && policy.trashDays } = {}) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const e of list) {
+    if (!e || typeof e !== "object" || !e.index || typeof e.index !== "object" || Array.isArray(e.index)) continue;
+    const t = Date.parse(e.deletedAt);
+    if (Number.isInteger(trashDays) && trashDays > 0 && Number.isFinite(t) && now - t > trashDays * DAY_MS) continue;
+    let id = typeof e.id === "string" && e.id ? e.id : trashUid();
+    while (seen.has(id)) id = trashUid();
+    seen.add(id);
+    out.push({ ...e, id, deletedAt: Number.isFinite(t) ? e.deletedAt : new Date(now).toISOString() });
+  }
+  return out;
+}
+
+// opts: { now, trashDays } — 테스트가 시각·정책을 주입한다(앱에서는 생략).
+export function migrate(raw, opts = {}) {
   const base = defaultState();
   const s = { ...base, ...(raw && typeof raw === "object" ? raw : {}) };
   s.common = { ...base.common, ...(raw && raw.common ? raw.common : {}) };
   if (!Array.isArray(s.indexes) || s.indexes.length === 0) s.indexes = base.indexes;
   const seen = new Set();
   s.indexes = s.indexes.slice(0, MAX_INDEXES).map((it, i) => {
-    const d = defaultIndex(i + 1);
-    const item = it && typeof it === "object" ? it : {};
-    // R-07 — hidden은 strict boolean 계약: v2 파일에서도 literal true만 숨김으로
-    // 인정한다("yes"/1 같은 이형 값은 표시로 정규화 — 모든 필터가 `=== true` 기준).
-    const merged = { ...d, ...item, images: Array.isArray(item.images) ? item.images : [], hidden: item.hidden === true };
+    const merged = normalizeIndex(it, i + 1);
     if (!merged.id || seen.has(merged.id)) merged.id = uid();
     seen.add(merged.id);
     return merged;
@@ -202,6 +246,7 @@ export function migrate(raw) {
     raw && typeof raw === "object" && Number.isInteger(raw.version) && raw.version >= 1 ? raw.version : 1;
   for (let v = declared; v < SCHEMA_VERSION; v++) STEPS[v]?.(s, base);
   s.version = Math.max(declared, SCHEMA_VERSION);
+  s.trash = normalizeTrash(s.trash, opts);
   // R-07 — 전부 숨김은 어떤 경로로도 허용하지 않는다 (외부 편집·구버전 백업 포함).
   ensureOneVisible(s);
   return s;
@@ -210,12 +255,26 @@ export function migrate(raw) {
 export async function initStore(onExternal) {
   externalHandler = onExternal;
   try {
+    policy = await invoke("retention_policy");
+  } catch {
+    policy = null;
+  }
+  let purged = false;
+  try {
     const raw = await invoke("load_store");
-    if (raw && raw.trim()) state = migrate(JSON.parse(raw));
+    if (raw && raw.trim()) {
+      const parsed = JSON.parse(raw);
+      state = migrate(parsed);
+      purged = Array.isArray(parsed && parsed.trash) && parsed.trash.length > state.trash.length;
+    }
     lastSavedJson = JSON.stringify(state); // 부팅 시점 = 디스크와 동기화된 기준선
   } catch (err) {
     console.warn("store load failed", err);
+    // 오류 이름만 남긴다 — JSON.parse 메시지는 입력(메모 본문) 일부를 인용한다.
+    logError(`store load failed (win=${WIN_LABEL}): ${(err && err.name) || "error"}`);
   }
+  // 휴지통 기한 정리를 디스크에도 반영 — 상주 대표 창(handles)만 저장해 창마다 중복 저장하지 않는다.
+  if (purged && WIN_LABEL === "handles") saveStore({ immediate: true });
   await listen("guseok://store", (event) => {
     try {
       const payload = JSON.parse(event.payload);
@@ -265,6 +324,20 @@ export async function initStore(onExternal) {
   });
 }
 
+// T-7 — 저장 실패를 진단 로그에 남기고 사용자에게 알린다(handles 창이 토스트로 표시).
+// 디바운스 저장이 연달아 실패해도 알림은 30초에 한 번이다.
+let lastSaveFailNotice = 0;
+function reportSaveFailure(err) {
+  const msg = String(err && err.message ? err.message : err);
+  logError(`save failed (win=${WIN_LABEL}): ${msg}`);
+  const now = Date.now();
+  if (now - lastSaveFailNotice < 30000) return;
+  lastSaveFailNotice = now;
+  emit("guseok://save-failed", { win: WIN_LABEL, error: msg }).catch(() => {});
+}
+
+// 반환 Promise는 저장 성공 여부(true/false)로 끝난다 — 설정 창이 "저장됨"을 거짓으로
+// 띄우지 않게(T-7).
 export function saveStore({ immediate = false } = {}) {
   if (saveTimer) clearTimeout(saveTimer);
   const run = async () => {
@@ -275,8 +348,11 @@ export function saveStore({ immediate = false } = {}) {
       // 저장 성공 — 디스크 기준선 갱신. 실패하면 기준선이 옛날 그대로라 state는
       // 계속 "미저장"으로 남고, 다음 외부 변경이 충돌로 판정된다(보존 대상 정확).
       lastSavedJson = json;
+      return true;
     } catch (err) {
       console.warn("store save failed", err);
+      reportSaveFailure(err);
+      return false;
     }
   };
   if (immediate) return run();
@@ -339,6 +415,48 @@ export async function setIndexHidden(id, hidden) {
   }
   await saveStore({ immediate: true });
   return true;
+}
+
+// v3 — 인덱스 삭제 = 휴지통 이동. 본문·이미지·리마인더를 그대로 보관하고, 스트립·검색·
+// 리마인더 스케줄(Rust는 indexes만 읽는다)에서는 바로 빠진다. 저장은 호출자가 한다.
+// 마지막 1개는 지울 수 없다(기존 삭제 경로와 같은 보호). 반환: 휴지통 항목 또는 null.
+export function trashIndex(id, now = Date.now()) {
+  if (state.indexes.length <= 1) return null;
+  const at = state.indexes.findIndex((i) => i.id === id);
+  if (at < 0) return null;
+  const [idx] = state.indexes.splice(at, 1);
+  if (!Array.isArray(state.trash)) state.trash = [];
+  const entry = { id: trashUid(), deletedAt: new Date(now).toISOString(), index: idx };
+  state.trash.push(entry);
+  // R-07 — 표시 중이던 마지막 인덱스를 지웠을 때 전부 숨김이 되지 않게 첫 인덱스를 다시 표시.
+  ensureOneVisible();
+  if (state.common.lastIndexId === id) {
+    const v = visibleIndexes()[0] || state.indexes[0];
+    if (v) state.common.lastIndexId = v.id;
+  }
+  return entry;
+}
+
+// 휴지통 → 인덱스 목록 끝으로 복원. 10개 한도면 거절(reason "full") — 호출자가 안내한다.
+// 같은 id가 이미 있으면(스냅샷 복원 등으로 되살아난 경우) 새 id를 준다. 저장은 호출자가 한다.
+export function restoreFromTrash(entryId) {
+  const list = Array.isArray(state.trash) ? state.trash : [];
+  const at = list.findIndex((e) => e && e.id === entryId);
+  if (at < 0) return { ok: false, reason: "missing" };
+  if (state.indexes.length >= MAX_INDEXES) return { ok: false, reason: "full" };
+  const [entry] = list.splice(at, 1);
+  const idx = normalizeIndex(entry.index, state.indexes.length + 1);
+  if (!idx.id || state.indexes.some((i) => i.id === idx.id)) idx.id = uid();
+  state.indexes.push(idx);
+  return { ok: true, index: idx };
+}
+
+// 휴지통 항목이 영구 삭제되기까지 남은 일수(올림) — 정책을 모르면 null.
+export function trashDaysLeft(entry, now = Date.now()) {
+  const days = policy && policy.trashDays;
+  const t = Date.parse(entry && entry.deletedAt);
+  if (!Number.isInteger(days) || !Number.isFinite(t)) return null;
+  return Math.max(0, Math.ceil((t + days * DAY_MS - now) / DAY_MS));
 }
 
 export function applyTheme(index, themeIdx) {

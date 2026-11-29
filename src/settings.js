@@ -4,7 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { state, initStore, saveStore, defaultIndex, applyTheme, migrate, MAX_INDEXES, ensureOneVisible, setIndexHidden, defaultTemplate, defaultSnippet } from "./store.js";
+import { state, initStore, saveStore, defaultIndex, applyTheme, migrate, MAX_INDEXES, setIndexHidden, defaultTemplate, defaultSnippet, trashIndex, restoreFromTrash, trashDaysLeft, retentionPolicy } from "./store.js";
 import { insertSnippet } from "./templates.js";
 import { THEMES, RATIOS, FONTS } from "./themes.js";
 import {
@@ -64,8 +64,53 @@ function status(msg) {
 }
 
 async function commit(msg = "저장됨") {
-  await saveStore();
-  status(msg);
+  const ok = await saveStore();
+  // T-7 — 실패를 "저장됨"으로 덮지 않는다(토스트·진단 로그는 store.js가 남긴다).
+  status(ok === false ? "저장하지 못했어요 · 알림과 진단 정보를 확인해주세요" : msg);
+}
+
+// T-6 — 인앱 확인 상자. 브라우저 confirm()은 창 이벤트를 막아(WebView2 자동화 포함)
+// 쓰지 않는다. body에 붙여 탭 재렌더에도 남고, Esc·취소는 false. Promise<boolean>.
+function confirmBox(title, detail, okLabel) {
+  return new Promise((resolve) => {
+    document.getElementById("confirmBox")?.remove();
+    const box = el("div", "confirm-box");
+    box.id = "confirmBox";
+    box.setAttribute("role", "alertdialog");
+    const card = el("div", "confirm-card");
+    card.append(el("div", "confirm-title", title), el("div", "confirm-detail", detail));
+    const actions = el("div", "row-ctrl confirm-actions");
+    const cancel = el("button", "btn", "취소");
+    cancel.id = "confirmCancel";
+    const ok = el("button", "btn danger", okLabel);
+    ok.id = "confirmOk";
+    const onKey = (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done(false);
+      }
+    };
+    const done = (v) => {
+      document.removeEventListener("keydown", onKey, true);
+      box.remove();
+      resolve(v);
+    };
+    cancel.onclick = () => done(false);
+    ok.onclick = () => done(true);
+    document.addEventListener("keydown", onKey, true);
+    actions.append(cancel, ok);
+    card.appendChild(actions);
+    box.appendChild(card);
+    document.body.appendChild(box);
+    cancel.focus(); // 기본 초점은 안전한 쪽
+  });
+}
+
+// 휴지통 보관 기간 문구 — 정책(Rust retention.rs)을 아직 못 읽었으면 일수 없이.
+function trashWithin() {
+  const days = retentionPolicy() && retentionPolicy().trashDays;
+  return days ? `${days}일 안에` : "보관 기간 안에";
 }
 
 function el(tag, cls, text) {
@@ -550,19 +595,13 @@ function renderIndex(idx) {
   if (state.indexes.length > 1) {
     const del = el("button", "btn danger", "이 인덱스 삭제");
     del.onclick = async () => {
-      const at = state.indexes.findIndex((i) => i.id === idx.id);
-      state.indexes.splice(at, 1);
-      // R-07 — 표시 중이던 마지막 인덱스를 지웠을 때 전부 숨김이 되지 않게 첫 인덱스를 다시 표시.
-      ensureOneVisible();
-      if (state.common.lastIndexId === idx.id) {
-        const v = state.indexes.find((i) => i.hidden !== true) || state.indexes[0];
-        if (v) state.common.lastIndexId = v.id;
-      }
+      // v3 — 휴지통 이동(전부 숨김 방지·lastIndexId 폴백은 코어가 맡는다).
+      if (!trashIndex(idx.id)) return;
       tab = "common";
-      await commit("인덱스를 삭제했어요");
+      await commit(`휴지통으로 옮겼어요 · 설정 › 저장에서 ${trashWithin()} 되살릴 수 있어요`);
       render();
     };
-    bodyEl.appendChild(row("삭제", "이 인덱스의 메모도 함께 지워집니다.", del));
+    bodyEl.appendChild(row("삭제", `메모와 함께 휴지통으로 옮깁니다. 설정 › 저장에서 ${trashWithin()} 되살릴 수 있습니다.`, del));
   }
 }
 
@@ -842,11 +881,18 @@ async function renderStorage() {
   } catch (err) {
     infoErr = String(err && err.message ? err.message : err);
   }
+  // 스냅샷 목록·저장 파일 상태 — 실패해도 탭의 나머지는 그린다.
+  const [snaps, health] = await Promise.all([
+    invoke("list_snapshots").catch(() => null),
+    invoke("store_health").catch(() => null),
+  ]);
   if (my !== storageSeq || tab !== "storage") return;
   if (!info) {
     bodyEl.appendChild(el("div", "store-err", "저장 폴더 정보를 읽지 못했어요 · " + infoErr));
     return;
   }
+
+  renderStoreHealth(health);
 
   bodyEl.appendChild(el("div", "section-title", "저장 폴더"));
 
@@ -913,6 +959,174 @@ async function renderStorage() {
   bodyEl.appendChild(
     el("p", "store-note", "외부 변경과 내 미저장 편집이 충돌하면 외부본을 적용하고 내 편집은 충돌본 파일(store.conflict-*.json)로 보관합니다.")
   );
+
+  renderSnapshots(snaps);
+  renderTrash();
+  renderDiagnostics();
+}
+
+// "2026-11-29T09:30:15" → "2026-11-29 09:30"
+function fmtLocalStamp(iso) {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(iso || ""));
+  return m ? `${m[1]} ${m[2]}` : String(iso || "");
+}
+
+// 휴지통 deletedAt(UTC ISO) → 로컬 "YYYY-MM-DD HH:MM"
+function fmtUtcAsLocal(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function fmtBytes(n) {
+  if (!Number.isFinite(n) || n < 1024) return `${n || 0} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// T-1 — 부팅 때 손상 store.json을 만났는지. blocked면 저장이 멈춰 있으므로 선택지를 준다.
+function renderStoreHealth(health) {
+  if (!health || health.status === "ok") return;
+  const q = health.quarantined || "store.corrupt-*.json";
+  const box = el("div", "store-banner" + (health.status === "recovered" ? " info" : ""));
+  box.id = "storeHealth";
+  box.dataset.status = health.status;
+  if (health.status === "recovered") {
+    box.appendChild(
+      el("p", "store-note", `이번 실행에서 손상된 저장 파일을 발견해 ${health.source || "백업"}에서 복구했어요. 손상된 파일은 ${q}로 보관했어요.`)
+    );
+  } else {
+    box.appendChild(
+      el(
+        "div",
+        "store-err",
+        `저장 파일(store.json)이 손상됐고 복구할 백업·스냅샷이 없어 저장을 멈췄어요. 손상된 파일은 ${q}로 보관했어요. 아래 스냅샷에서 복원하거나, 일반 탭의 '복원'으로 백업 파일을 불러오거나, 새로 시작하세요.`
+      )
+    );
+    const fresh = el("button", "btn danger", "새로 시작");
+    fresh.id = "storeFresh";
+    fresh.onclick = async () => {
+      const ok = await confirmBox(
+        "새로 시작할까요?",
+        `지금 화면의 메모로 저장을 다시 시작합니다. 손상된 파일은 ${q}에 그대로 남습니다.`,
+        "새로 시작"
+      );
+      if (!ok) return;
+      await invoke("clear_save_block").catch(() => {});
+      const saved = await saveStore({ immediate: true });
+      status(saved ? "새로 시작했어요 · 이제 변경 내용이 저장됩니다" : "저장하지 못했어요 · 진단 정보를 확인해주세요");
+      render();
+    };
+    const ctl = el("div", "row-ctrl");
+    ctl.appendChild(fresh);
+    box.appendChild(ctl);
+  }
+  bodyEl.appendChild(box);
+}
+
+// 스냅샷 백업 (c1) — 목록(최신 먼저)과 복원. 복원은 확인 → 대기 편집 저장 → Rust가 현재
+// 상태 스냅샷 → 원자적 교체 → 전 창 브로드캐스트(이 창도 다시 그린다).
+function renderSnapshots(snaps) {
+  const keep = retentionPolicy() && retentionPolicy().snapshotKeep;
+  bodyEl.appendChild(el("div", "section-title", "스냅샷 백업"));
+  bodyEl.appendChild(
+    el(
+      "p",
+      "store-note",
+      `앱을 켤 때와 하루에 한 번 저장 파일을 snapshots 폴더에 복사해 둡니다${keep ? ` (최근 ${keep}개 보관)` : ""}. 내용이 바뀌지 않았으면 새로 만들지 않습니다.`
+    )
+  );
+  const list = el("div");
+  list.id = "snapshotList";
+  if (!snaps) {
+    list.appendChild(el("div", "store-err", "스냅샷 목록을 읽지 못했어요"));
+  } else if (!snaps.length) {
+    list.appendChild(el("p", "store-note", "아직 스냅샷이 없어요 — 메모가 저장된 뒤 다음 실행부터 만들어집니다."));
+  }
+  for (const s of snaps || []) {
+    const label = fmtLocalStamp(s.createdAt);
+    const broken = s.indexCount == null;
+    const btn = el("button", "btn snap-restore", "복원");
+    btn.dataset.name = s.name;
+    btn.disabled = broken;
+    btn.onclick = async () => {
+      const ok = await confirmBox(
+        `${label} 스냅샷으로 되돌릴까요?`,
+        `지금 메모 ${state.indexes.length}개가 이 시점의 메모 ${s.indexCount}개로 바뀝니다. 지금 상태는 복원 직전에 스냅샷으로 남겨 둡니다.`,
+        "복원"
+      );
+      if (!ok) return;
+      await saveStore({ immediate: true }); // 대기 중인 편집까지 복원 직전 스냅샷에 담기게
+      try {
+        const r = await invoke("restore_snapshot", { name: s.name });
+        status(`${label} 스냅샷으로 복원했어요` + (r && r.preSnapshot ? " · 복원 전 상태도 스냅샷으로 남겼어요" : ""));
+      } catch (err) {
+        status("복원하지 못했어요: " + String(err && err.message ? err.message : err));
+      }
+      render();
+    };
+    list.appendChild(row(label, broken ? "손상된 스냅샷 — 복원할 수 없어요" : `메모 ${s.indexCount}개 · ${fmtBytes(s.bytes)}`, btn));
+  }
+  bodyEl.appendChild(list);
+}
+
+// 휴지통 (c2) — 삭제한 인덱스를 최근 삭제 순으로. 10개 한도면 복원을 거절하고 안내한다.
+function renderTrash() {
+  const trash = [...(Array.isArray(state.trash) ? state.trash : [])].sort(
+    (a, b) => (Date.parse(b.deletedAt) || 0) - (Date.parse(a.deletedAt) || 0)
+  );
+  bodyEl.appendChild(el("div", "section-title", `휴지통 ${trash.length ? `(${trash.length})` : ""}`));
+  bodyEl.appendChild(el("p", "store-note", `삭제한 메모는 ${trashWithin()} 여기서 되살릴 수 있고, 그 뒤에는 영구 삭제됩니다.`));
+  const full = state.indexes.length >= MAX_INDEXES;
+  if (trash.length && full) {
+    bodyEl.appendChild(el("div", "store-err", `메모가 ${MAX_INDEXES}개로 가득 차 있어요 — 복원하려면 먼저 메모 하나를 삭제하세요.`));
+  }
+  const list = el("div");
+  list.id = "trashList";
+  if (!trash.length) list.appendChild(el("p", "store-note", "휴지통이 비어 있어요."));
+  for (const entry of trash) {
+    const title = (entry.index && entry.index.title) || "메모";
+    const left = trashDaysLeft(entry);
+    const note = `${fmtUtcAsLocal(entry.deletedAt)} 삭제` + (left == null ? "" : ` · ${left}일 뒤 영구 삭제`);
+    const btn = el("button", "btn trash-restore", "복원");
+    btn.dataset.id = entry.id;
+    btn.onclick = async () => {
+      const r = restoreFromTrash(entry.id);
+      if (!r.ok) {
+        status(r.reason === "full" ? `메모가 ${MAX_INDEXES}개로 가득 차 복원할 수 없어요 · 먼저 하나를 삭제하세요` : "이미 복원했거나 없는 항목이에요");
+        render();
+        return;
+      }
+      await commit(`'${title}' 메모를 휴지통에서 되살렸어요`);
+      render();
+    };
+    list.appendChild(row(title, note, btn));
+  }
+  bodyEl.appendChild(list);
+}
+
+// 진단 정보 복사 (c3) — 버전·Windows·저장 폴더·최근 로그를 클립보드로(Rust가 사용자명을 가린다).
+function renderDiagnostics() {
+  bodyEl.appendChild(el("div", "section-title", "문제 해결"));
+  const btn = el("button", "btn", "진단 정보 복사");
+  btn.id = "diagCopy";
+  btn.onclick = async () => {
+    try {
+      await invoke("copy_diagnostics");
+      status("진단 정보를 클립보드에 복사했어요 · 문의할 때 붙여 넣어 주세요");
+    } catch (err) {
+      status("복사하지 못했어요: " + String(err && err.message ? err.message : err));
+    }
+  };
+  bodyEl.appendChild(
+    row(
+      "진단 정보 복사",
+      "앱 버전·Windows 버전·저장 폴더 경로·최근 로그 100줄을 클립보드에 복사합니다. 메모 내용과 사용자 이름은 들어가지 않고, 어디로도 전송되지 않습니다.",
+      btn
+    )
+  );
 }
 
 /* ---------------- data ---------------- */
@@ -931,12 +1145,33 @@ async function backup() {
 async function restore() {
   const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
   if (!path) return;
+  await restoreFromFile(path);
+}
+
+// 파일 선택과 분리된 진입점 — CDP가 네이티브 대화상자 없이 확인 상자·스냅샷 경로를
+// 검증한다(applyDataDir와 같은 패턴).
+export async function restoreFromFile(path) {
   try {
     const raw = await invoke("read_text_file", { path });
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.indexes)) throw new Error("형식이 올바르지 않습니다");
-    Object.assign(state, migrate(parsed));
-    await commit("복원했어요");
+    const next = migrate(parsed);
+    // T-6 — 덮어쓰기 전에 확인(덮어쓸 인덱스 수)하고, 지금 상태를 스냅샷으로 남긴다.
+    const file = String(path).split(/[\\/]/).pop();
+    const ok = await confirmBox(
+      "백업 파일로 복원할까요?",
+      `지금 메모 ${state.indexes.length}개를 '${file}'의 메모 ${next.indexes.length}개로 덮어씁니다. 지금 상태는 복원 직전에 스냅샷으로 남겨 두어 설정 › 저장에서 되돌릴 수 있습니다.`,
+      "덮어쓰기"
+    );
+    if (!ok) {
+      status("복원을 취소했어요");
+      return;
+    }
+    await saveStore({ immediate: true }); // 대기 중인 편집까지 디스크에 내린 뒤 스냅샷
+    await invoke("snapshot_now"); // 실패하면 예외 — 복원하지 않는다
+    await invoke("clear_save_block"); // 손상 차단 중이었다면 사용자가 고른 백업으로 저장 재개
+    Object.assign(state, next);
+    await commit("복원했어요 · 복원 전 상태는 스냅샷으로 남겼어요");
     render();
   } catch (err) {
     status("복원 실패: " + String(err));
@@ -1005,6 +1240,16 @@ async function boot() {
   else if (forcedTab === "templates") tab = "templates";
   else if (forcedTab === "storage") tab = "storage";
   render();
+  // T-1 — 저장이 멈춘 채 부팅했으면 저장 탭(배너·'새로 시작')부터 보여준다. handles의
+  // open-tab 통지는 이 창의 리스너 등록보다 먼저 올 수 있어 여기서도 직접 확인한다.
+  invoke("store_health")
+    .then((h) => {
+      if (h && h.status === "blocked" && tab !== "storage") {
+        tab = "storage";
+        renderUnlessBusy();
+      }
+    })
+    .catch(() => {});
 
   document.getElementById("closeBtn").onclick = () => win.close();
   document.getElementById("folderLink").onclick = (e) => {
