@@ -283,19 +283,15 @@ export async function initStore(onExternal) {
   });
 }
 
+// 진행 중인 save_store 호출 — flushPendingSave가 이미 발화한 저장의 완료까지 기다리게 한다.
+const savesInFlight = new Set();
+
 export function saveStore({ immediate = false } = {}) {
   if (saveTimer) clearTimeout(saveTimer);
-  const run = async () => {
-    const json = JSON.stringify(state);
-    try {
-      // 저장 성공 시 Rust 쪽에서 guseok://store 를 브로드캐스트한다(pagehide 플러시도 전파됨).
-      await invoke("save_store", { json });
-      // 저장 성공 — 디스크 기준선 갱신. 실패하면 기준선이 옛날 그대로라 state는
-      // 계속 "미저장"으로 남고, 다음 외부 변경이 충돌로 판정된다(보존 대상 정확).
-      lastSavedJson = json;
-    } catch (err) {
-      console.warn("store save failed", err);
-    }
+  const run = () => {
+    const p = writeState();
+    savesInFlight.add(p);
+    return p.finally(() => savesInFlight.delete(p));
   };
   if (immediate) return run();
   return new Promise((resolve) => {
@@ -304,6 +300,19 @@ export function saveStore({ immediate = false } = {}) {
       run().then(resolve, resolve);
     }, 260);
   });
+}
+
+async function writeState() {
+  const json = JSON.stringify(state);
+  try {
+    // 저장 성공 시 Rust 쪽에서 guseok://store 를 브로드캐스트한다(pagehide 플러시도 전파됨).
+    await invoke("save_store", { json });
+    // 저장 성공 — 디스크 기준선 갱신. 실패하면 기준선이 옛날 그대로라 state는
+    // 계속 "미저장"으로 남고, 다음 외부 변경이 충돌로 판정된다(보존 대상 정확).
+    lastSavedJson = json;
+  } catch (err) {
+    console.warn("store save failed", err);
+  }
 }
 
 export function setFlushHook(fn) {
@@ -323,6 +332,11 @@ export async function flushPendingSave() {
     dirty = true;
   }
   if (dirty) await saveStore({ immediate: true });
+  // 디바운스가 이미 발화해 진행 중인 저장(대기 타이머 없음)도 디스크 쓰기가 끝날 때까지 기다린다.
+  if (savesInFlight.size) {
+    dirty = true;
+    await Promise.allSettled([...savesInFlight]);
+  }
   return dirty;
 }
 

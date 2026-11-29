@@ -127,7 +127,8 @@ npm run dev            # 프런트엔드만 (http://localhost:5183)
 npx tauri dev          # 앱 전체
 npm run build          # dist/
 npx tauri build        # NSIS 설치 파일 + exe (src-tauri/target/release/bundle/nsis/)
-npm run notices        # THIRD-PARTY-NOTICES.txt 재생성 (cargo-about 필요)
+npm run notices        # THIRD-PARTY-NOTICES.txt 재생성 (cargo-about 0.9.3 필요)
+npm run notices:check  # 의존성과 고지가 같은지만 확인
 ```
 
 필요 환경: Windows 10/11, Node.js 20+, Rust stable (`x86_64-pc-windows-msvc`), Visual Studio Build Tools (C++), WebView2 Runtime.

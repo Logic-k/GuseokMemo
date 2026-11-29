@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow, getAllWindows } from "@tauri-apps/api/window";
-import { saveStore, state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
+import { saveStore, flushPendingSave, state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
 import { setReminder, removeReminder, setReminderEnabled, reminderStatus, toastEnqueue, TOAST_MAX } from "./reminders.js";
 import { getLayout, panelRect } from "./layout.js";
 import { extractText, search } from "./search.js";
@@ -189,6 +189,13 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
       const flushedRaw = await invoke("load_store");
       const mine = acks.find((a) => a.win === getCurrentWindow().label);
       check("update-flush", flushedRaw.includes(marker) && !!mine && mine.dirty === true, JSON.stringify(acks));
+      // 이미 발화해 진행 중인 저장(대기 타이머 없음)도 플러시가 끝날 때까지 기다린다.
+      const marker2 = "inflight-" + Date.now().toString(36);
+      idx.content = "<p>" + marker2 + "</p>";
+      saveStore({ immediate: true }); // await 하지 않음 — 진행 중 상태로 둔다
+      const inflightDirty = await flushPendingSave();
+      const inflightRaw = await invoke("load_store");
+      check("update-flush-inflight", inflightDirty === true && inflightRaw.includes(marker2), String(inflightDirty));
       idx.content = prevContent;
       await save();
       const txt = updatePromptText({ version: "9.9.9", currentVersion: "0.4.0", body: "검색 개선" });

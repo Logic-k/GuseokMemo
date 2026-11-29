@@ -382,6 +382,9 @@ button { font-family: inherit; border: 0; background: none; padding: 0; cursor: 
   color: #2b2a1d;
   background: var(--accent);
   margin-right: 3px;
+  /* 툴바 버튼이 늘어도 칩 문구(자동/고정)가 두 줄로 접히지 않게 */
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background .18s, color .18s;
 }
 .mode-chip[data-mode="ice"] { color: #123744; background: #b9e6f6; }

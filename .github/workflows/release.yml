@@ -36,6 +36,15 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
+      # 릴리스는 v* 태그에서만 만든다. 수동 실행(workflow_dispatch)은 "Use workflow from" 에서 태그를 골라야 한다
+      # — 브랜치(main 등)로 실행하면 그 브랜치 이름으로 공개 릴리스가 게시되므로 여기서 멈춘다.
+      - name: Require a v* tag
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        run: |
+          echo "::error title=Release ref::릴리스는 v* 태그에서만 실행합니다 (현재 ref: ${{ github.ref }}). 수동 실행은 Use workflow from 에서 태그를 고르세요."
+          exit 1
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -71,7 +80,7 @@ jobs:
       - name: Regenerate THIRD-PARTY-NOTICES.txt
         shell: pwsh
         run: |
-          npm run notices -- --check
+          npm run notices:check
           if ($LASTEXITCODE -ne 0) {
             echo "::warning title=Third-party notices::커밋된 THIRD-PARTY-NOTICES.txt 가 의존성과 달라 다시 만들었습니다. 저장소에서도 npm run notices 로 갱신하세요."
           }
@@ -120,15 +129,22 @@ jobs:
         run: |
           $cert = Join-Path $env:RUNNER_TEMP "sm-client.p12"
           [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:SM_CLIENT_CERT_FILE_B64))
+          # 서명 단계(tauri-action → signtool → KeyLocker KSP)가 읽는 클라이언트 인증서 경로. 나머지 SM_* 는 tauri-action env 로 넘긴다.
           "SM_CLIENT_CERT_FILE=$cert" >> $env:GITHUB_ENV
           $env:SM_CLIENT_CERT_FILE = $cert
           $msi = Join-Path $env:RUNNER_TEMP "smtools-windows-x64.msi"
           Invoke-WebRequest -Uri "https://one.digicert.com/signingmanager/api-ui/v1/releases/smtools-windows-x64.msi/download" -Headers @{ "x-api-key" = $env:SM_API_KEY } -OutFile $msi
-          Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`"", "/quiet", "/qn" -Wait
+          $p = Start-Process msiexec.exe -ArgumentList "/i", "`"$msi`"", "/quiet", "/qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { echo "::error::KeyLocker 도구(smtools) 설치 실패: msiexec $($p.ExitCode)"; exit 1 }
           $tools = "C:\Program Files\DigiCert\DigiCert One Signing Manager Tools"
+          if (-not (Test-Path "$tools\smctl.exe")) { echo "::error::KeyLocker 도구를 찾지 못했습니다: $tools"; exit 1 }
           $tools >> $env:GITHUB_PATH
           & "$tools\smksp_registrar.exe" register
+          if ($LASTEXITCODE -ne 0) { echo "::error::smksp_registrar register 실패 ($LASTEXITCODE)"; exit 1 }
+          & "$tools\smctl.exe" healthcheck
+          if ($LASTEXITCODE -ne 0) { echo "::error::smctl healthcheck 실패 ($LASTEXITCODE) — SM_HOST·SM_API_KEY·클라이언트 인증서 확인"; exit 1 }
           & "$tools\smctl.exe" windows certsync
+          if ($LASTEXITCODE -ne 0) { echo "::error::smctl windows certsync 실패 ($LASTEXITCODE)"; exit 1 }
 
       - name: Release notes
         id: notes
@@ -170,6 +186,10 @@ jobs:
           WINDOWS_SIGN_CERT_SHA1: ${{ secrets.WINDOWS_SIGN_CERT_SHA1 }}
           WINDOWS_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
           WINDOWS_SIGN_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGN_TIMESTAMP_URL }}
+          # DigiCert KeyLocker KSP 가 signtool 서명 때 읽는 인증 정보(SM_CLIENT_CERT_FILE 은 위 단계가 GITHUB_ENV 로 내보냄)
+          SM_HOST: ${{ secrets.SM_HOST }}
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
         with:
           owner: ${{ steps.target.outputs.owner }}
           repo: ${{ steps.target.outputs.repo }}

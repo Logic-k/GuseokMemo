@@ -45,7 +45,7 @@ Tauri 가 앱 실행 파일, 설치 파일, 제거 프로그램을 하나씩 이
 
 1. 버전 올리기: `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` 의 `version` 을 같게.
 2. (선택) 변경 내용: `release-notes/v<버전>.md` 를 쓰면 Release 본문과 앱의 업데이트 확인 창에 그대로 나온다. 없으면 기본 문구.
-3. 의존성을 바꿨다면 `npm run notices` 로 `THIRD-PARTY-NOTICES.txt` 를 다시 만들어 커밋한다(CI 가 어긋남을 잡는다).
+3. 의존성을 바꿨다면 `npm run notices` 로 `THIRD-PARTY-NOTICES.txt` 를 다시 만들어 커밋한다(`npm run notices:check`, CI 가 어긋남을 잡는다).
 4. `git tag v<버전> && git push origin v<버전>`
 5. Actions 결과에서 `Unsigned build`·`Release repository` 경고가 없는지 확인한다.
 

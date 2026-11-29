@@ -8,7 +8,7 @@
 | `PRIVACY.md` | 설정 > 정보, 판매 페이지 |
 | `REFUND.md` | 설정 > 정보, 판매 페이지(결제 직전 화면에도 철회 제한 고지) |
 | `business.json` | 설정 > 정보의 사업자 정보 |
-| `../../THIRD-PARTY-NOTICES.txt` | 설정 > 정보, 설치 폴더 — `npm run notices` 로 생성 |
+| `../../THIRD-PARTY-NOTICES.txt` | 설정 > 정보, 설치 폴더 `legal\THIRD-PARTY-NOTICES.txt` — `npm run notices` 로 생성, `npm run notices:check` 로 확인 |
 
 ## 판매 전에 할 일
 
