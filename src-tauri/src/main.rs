@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod license;
 mod scheduler;
 mod store_io;
 mod win32;
@@ -119,10 +120,16 @@ fn main() {
             qa_log_path,
             window_ready,
             store_io::save_conflict_copy,
+            license::get_entitlements,
+            license::activate_license,
+            license::deactivate_license,
             quit_app
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            // L-7 — 창의 JS가 store.json을 쓰기 전에 첫 실행 여부를 판정한다
+            // (기존 v0.3.x store가 있으면 legacy 기록).
+            license::ensure_first_run(&handle);
             let demo = std::env::args().any(|a| a == "--demo");
             let selftest = std::env::args().any(|a| a == "--selftest");
             let demo_settings = std::env::args().any(|a| a == "--demo-settings");

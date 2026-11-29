@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-place-pick"
+description = "Enables the place_pick command without any pre-configured scope."
+commands.allow = ["place_pick"]
+
+[[permission]]
+identifier = "deny-place-pick"
+description = "Denies the place_pick command without any pre-configured scope."
+commands.deny = ["place_pick"]

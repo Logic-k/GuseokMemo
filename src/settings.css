@@ -514,3 +514,30 @@ input[type="color"] {
 }
 .tpl-add-body:focus { border-color: var(--s-focus); box-shadow: 0 0 0 3px var(--s-focus-ring); }
 .tpl-pv { flex: 0 0 auto; }
+
+/* ---------------- 라이선스 (L-6) ---------------- */
+.lic-key {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--s-field);
+  background: var(--chrome-card);
+  color: var(--chrome-text);
+  outline: none;
+  resize: vertical;
+  word-break: break-all;
+  margin: 4px 0 8px;
+}
+.lic-info { font-size: 11.5px; }
+.lic-upsell {
+  font-size: 11px;
+  color: var(--s-muted2);
+  line-height: 1.5;
+  margin: 6px 0 2px;
+}
+.tab-add.locked { opacity: 0.55; border-style: dotted; }

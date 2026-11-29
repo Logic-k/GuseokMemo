@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-qa-log"
+description = "Enables the qa_log command without any pre-configured scope."
+commands.allow = ["qa_log"]
+
+[[permission]]
+identifier = "deny-qa-log"
+description = "Denies the qa_log command without any pre-configured scope."
+commands.deny = ["qa_log"]

@@ -11,6 +11,7 @@
 // 즉시 저장이 곧 스케줄 갱신 경로다.
 
 import { state, indexById, saveStore, defaultReminder } from "./store.js";
+import { currentPlan, repeatAllowed } from "./entitlements.js";
 
 /* ---------------- 로컬 ISO 파싱/표시 ---------------- */
 
@@ -110,12 +111,15 @@ export function listReminders(s = state) {
 
 // 새 리마인더 추가(기본) 또는 같은 id의 기존 항목 갱신. at은 필수·파싱 가능해야 함.
 // 재설정 시 enabled=true·lastFiredAt=null로 되돌린다(새 약속 = 새 발화 대상).
-// 반환 리마인더 객체 또는 null(인덱스 없음·at 무효).
+// 반환 리마인더 객체 또는 null(인덱스 없음·at 무효·플랜이 새 반복을 허용하지 않음).
 export async function setReminder(indexId, { id, at, repeat = "none", note = "" } = {}) {
   const idx = indexById(indexId);
   if (!idx || !parseLocal(at)) return null;
   idx.reminders = Array.isArray(idx.reminders) ? idx.reminders : [];
   let r = id ? idx.reminders.find((x) => x.id === id) : null;
+  // §4 — 반복은 플랜 권한. 새로 반복을 거는 것만 막고(null), 이미 있던 반복 리마인더는
+  // 계속 발화·편집된다(데이터를 바꾸거나 지우지 않는다).
+  if (!repeatAllowed(currentPlan(), repeat, r ? r.repeat : "none")) return null;
   if (r) {
     r.at = at;
     r.repeat = repeat;
