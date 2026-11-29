@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-place-handles"
+description = "Enables the place_handles command without any pre-configured scope."
+commands.allow = ["place_handles"]
+
+[[permission]]
+identifier = "deny-place-handles"
+description = "Denies the place_handles command without any pre-configured scope."
+commands.deny = ["place_handles"]

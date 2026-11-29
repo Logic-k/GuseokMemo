@@ -311,6 +311,11 @@ pub fn get_data_dir(app: AppHandle) -> Result<DataDirInfo, String> {
 #[tauri::command]
 pub fn set_data_dir(app: AppHandle, path: Option<String>) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    // §4 — 새 폴더 지정은 Pro·legacy 권한. 기본값 복귀(None)는 누구나 가능하고,
+    // 이미 지정된 폴더는 권한이 바뀌어도 계속 쓰인다(데이터를 가두지 않는다).
+    if path.is_some() && !crate::license::current(&app).custom_data_dir {
+        return Err("저장 폴더 지정은 Pro 기능이에요".into());
+    }
     let info = match set_data_dir_impl(&dir, path.as_deref()) {
         Ok(i) => i,
         Err(e) => {

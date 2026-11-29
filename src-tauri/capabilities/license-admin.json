@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "license-admin",
+  "description": "L-4 — 라이선스 키 활성화·해제는 설정 창(설정 › 라이선스 탭)에서만",
+  "windows": ["settings"],
+  "permissions": ["allow-activate-license", "allow-deactivate-license"]
+}

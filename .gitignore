@@ -5,3 +5,5 @@ src-tauri/target/
 *.key.pub
 plan_setup/cdp-*.cjs
 .devil/loop/qa-logs/
+*.pem
+guseok-license-*

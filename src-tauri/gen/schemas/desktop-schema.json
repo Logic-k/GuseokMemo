@@ -177,6 +177,336 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Existing app commands (store, windows, shortcuts, QA log)\n#### This permission set includes:\n\n- `allow-load-store`\n- `allow-save-store`\n- `allow-get-data-dir`\n- `allow-set-data-dir`\n- `allow-set-autostart`\n- `allow-read-text-file`\n- `allow-open-data-dir`\n- `allow-write-text-file`\n- `allow-open-settings`\n- `allow-show-panel`\n- `allow-hide-panel`\n- `allow-show-search`\n- `allow-hide-search`\n- `allow-place-toast`\n- `allow-place-pick`\n- `allow-place-handles`\n- `allow-work-area`\n- `allow-monitors`\n- `allow-register-shortcuts`\n- `allow-qa-log`\n- `allow-qa-log-path`\n- `allow-window-ready`\n- `allow-save-conflict-copy`\n- `allow-quit-app`",
+          "type": "string",
+          "const": "app-core",
+          "markdownDescription": "Existing app commands (store, windows, shortcuts, QA log)\n#### This permission set includes:\n\n- `allow-load-store`\n- `allow-save-store`\n- `allow-get-data-dir`\n- `allow-set-data-dir`\n- `allow-set-autostart`\n- `allow-read-text-file`\n- `allow-open-data-dir`\n- `allow-write-text-file`\n- `allow-open-settings`\n- `allow-show-panel`\n- `allow-hide-panel`\n- `allow-show-search`\n- `allow-hide-search`\n- `allow-place-toast`\n- `allow-place-pick`\n- `allow-place-handles`\n- `allow-work-area`\n- `allow-monitors`\n- `allow-register-shortcuts`\n- `allow-qa-log`\n- `allow-qa-log-path`\n- `allow-window-ready`\n- `allow-save-conflict-copy`\n- `allow-quit-app`"
+        },
+        {
+          "description": "Enables the activate_license command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-activate-license",
+          "markdownDescription": "Enables the activate_license command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the deactivate_license command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-deactivate-license",
+          "markdownDescription": "Enables the deactivate_license command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_data_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-data-dir",
+          "markdownDescription": "Enables the get_data_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_entitlements command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-entitlements",
+          "markdownDescription": "Enables the get_entitlements command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_panel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-panel",
+          "markdownDescription": "Enables the hide_panel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the hide_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-search",
+          "markdownDescription": "Enables the hide_search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the load_store command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-load-store",
+          "markdownDescription": "Enables the load_store command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the monitors command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-monitors",
+          "markdownDescription": "Enables the monitors command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_data_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-data-dir",
+          "markdownDescription": "Enables the open_data_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-settings",
+          "markdownDescription": "Enables the open_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the place_handles command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-place-handles",
+          "markdownDescription": "Enables the place_handles command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the place_pick command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-place-pick",
+          "markdownDescription": "Enables the place_pick command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the place_toast command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-place-toast",
+          "markdownDescription": "Enables the place_toast command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the qa_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-qa-log",
+          "markdownDescription": "Enables the qa_log command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the qa_log_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-qa-log-path",
+          "markdownDescription": "Enables the qa_log_path command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-quit-app",
+          "markdownDescription": "Enables the quit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_text_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-text-file",
+          "markdownDescription": "Enables the read_text_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the register_shortcuts command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-register-shortcuts",
+          "markdownDescription": "Enables the register_shortcuts command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_conflict_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-conflict-copy",
+          "markdownDescription": "Enables the save_conflict_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_store command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-store",
+          "markdownDescription": "Enables the save_store command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-autostart",
+          "markdownDescription": "Enables the set_autostart command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_data_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-data-dir",
+          "markdownDescription": "Enables the set_data_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_panel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-panel",
+          "markdownDescription": "Enables the show_panel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-search",
+          "markdownDescription": "Enables the show_search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-ready",
+          "markdownDescription": "Enables the window_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the work_area command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-work-area",
+          "markdownDescription": "Enables the work_area command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the write_text_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-write-text-file",
+          "markdownDescription": "Enables the write_text_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the activate_license command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-activate-license",
+          "markdownDescription": "Denies the activate_license command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the deactivate_license command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-deactivate-license",
+          "markdownDescription": "Denies the deactivate_license command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_data_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-data-dir",
+          "markdownDescription": "Denies the get_data_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_entitlements command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-entitlements",
+          "markdownDescription": "Denies the get_entitlements command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_panel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-panel",
+          "markdownDescription": "Denies the hide_panel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the hide_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-search",
+          "markdownDescription": "Denies the hide_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the load_store command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-load-store",
+          "markdownDescription": "Denies the load_store command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the monitors command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-monitors",
+          "markdownDescription": "Denies the monitors command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_data_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-data-dir",
+          "markdownDescription": "Denies the open_data_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-settings",
+          "markdownDescription": "Denies the open_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the place_handles command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-place-handles",
+          "markdownDescription": "Denies the place_handles command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the place_pick command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-place-pick",
+          "markdownDescription": "Denies the place_pick command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the place_toast command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-place-toast",
+          "markdownDescription": "Denies the place_toast command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the qa_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-qa-log",
+          "markdownDescription": "Denies the qa_log command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the qa_log_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-qa-log-path",
+          "markdownDescription": "Denies the qa_log_path command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the quit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-quit-app",
+          "markdownDescription": "Denies the quit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_text_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-text-file",
+          "markdownDescription": "Denies the read_text_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the register_shortcuts command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-register-shortcuts",
+          "markdownDescription": "Denies the register_shortcuts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_conflict_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-conflict-copy",
+          "markdownDescription": "Denies the save_conflict_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_store command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-store",
+          "markdownDescription": "Denies the save_store command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-autostart",
+          "markdownDescription": "Denies the set_autostart command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_data_dir command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-data-dir",
+          "markdownDescription": "Denies the set_data_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_panel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-panel",
+          "markdownDescription": "Denies the show_panel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-search",
+          "markdownDescription": "Denies the show_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-ready",
+          "markdownDescription": "Denies the window_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the work_area command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-work-area",
+          "markdownDescription": "Denies the work_area command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the write_text_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-write-text-file",
+          "markdownDescription": "Denies the write_text_file command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",
