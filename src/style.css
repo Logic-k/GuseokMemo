@@ -745,3 +745,9 @@ button { font-family: inherit; border: 0; background: none; padding: 0; cursor: 
 
 
 
+
+/* L-1 — 플랜 한도에 닿은 + : 누르면 설정 › 라이선스로 안내 */
+.handle-add.locked {
+  opacity: 0.55;
+  border-style: dotted;
+}

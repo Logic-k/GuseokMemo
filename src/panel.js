@@ -17,6 +17,7 @@ import { hexToRgba, fontCss } from "./themes.js";
 import { insertSnippet } from "./templates.js";
 import { applyDarkMode, bindDarkMode } from "./darkmode.js";
 import { runSelfTest } from "./selftest.js";
+import { initEntitlements, onEntitlements, currentPlan, canAddImage, repeatAllowed, upsellText } from "./entitlements.js";
 import { getLayout, panelRect } from "./layout.js";
 import {
   escapeHtml,
@@ -29,7 +30,6 @@ import {
   htmlToMarkdown,
 } from "./editor-utils.js";
 
-const MAX_IMAGES = 5;
 const win = getCurrentWindow();
 
 const card = document.getElementById("card");
@@ -617,10 +617,22 @@ function renderRemList() {
   });
 }
 
+// 반복 옵션은 플랜이 허용할 때만 고를 수 있다 — 막힌 옵션에는 (Pro) 표시.
+function syncRepeatOptions() {
+  const ok = repeatAllowed(currentPlan(), "daily");
+  for (const o of remRepeat.options) {
+    if (o.value === "none") continue;
+    o.disabled = !ok;
+    o.textContent = (o.value === "daily" ? "매일" : "매주") + (ok ? "" : " (Pro)");
+  }
+  remRepeat.title = ok ? "" : upsellText("repeat", currentPlan());
+}
+
 function openRemPop() {
   // 기본 입력값 = 1시간 뒤(분 단위) — 가장 흔한 "조금 뒤 알림"을 한 번에 설정.
   remAt.value = toLocalIso(new Date(Date.now() + 3600000));
   remRepeat.value = "none";
+  syncRepeatOptions();
   renderRemList();
   remPop.classList.remove("hidden");
 }
@@ -635,6 +647,10 @@ document.getElementById("remSet").addEventListener("click", async () => {
   const at = remAt.value; // "YYYY-MM-DDTHH:MM" — store 계약의 로컬 ISO와 동일 형식
   if (!at) {
     toast("알림 시각을 골라주세요");
+    return;
+  }
+  if (!repeatAllowed(currentPlan(), remRepeat.value)) {
+    toast(upsellText("repeat", currentPlan()));
     return;
   }
   const r = await setReminder(idx.id, { at, repeat: remRepeat.value });
@@ -747,8 +763,9 @@ fileInput.addEventListener("change", async () => {
   busy = false;
   if (!files.length || !idx) return;
   for (const file of files) {
-    if (idx.images.length >= MAX_IMAGES) {
-      toast(`이미지는 메모당 ${MAX_IMAGES}개까지 넣을 수 있어요`);
+    // L-1 — 추가만 막는다. 한도를 넘은 기존 이미지는 그대로 보이고 편집·삭제된다.
+    if (!canAddImage(idx.images.length, currentPlan())) {
+      toast(upsellText("images", currentPlan()));
       break;
     }
     try {
@@ -939,6 +956,8 @@ document.addEventListener("keydown", async (e) => {
 });
 
 async function boot() {
+  await initEntitlements();
+  onEntitlements(() => syncRepeatOptions());
   await initStore(async (next) => {
     // R-08 — 다크모드는 html.dark 토글 하나로 끝낸다. applyStyle과 달리 에디터를
     // 건드리지 않으므로 IME 조합 중에도 호출 가능 (NFR-02). 카드 --bg/--fg는 인라인

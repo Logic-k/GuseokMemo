@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow, getAllWindows } from "@tauri-apps/api/window";
-import { state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
+import { state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes } from "./store.js";
+import { LIMITS, limits, canAddIndex, canAddImage, canAddUserItem, repeatAllowed, currentPlan } from "./entitlements.js";
 import { setReminder, removeReminder, setReminderEnabled, reminderStatus, toastEnqueue, TOAST_MAX } from "./reminders.js";
 import { getLayout, panelRect } from "./layout.js";
 import { extractText, search } from "./search.js";
@@ -364,7 +365,7 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
       s.common = { ...base.common, ...(raw && raw.common ? raw.common : {}) };
       if (!Array.isArray(s.indexes) || s.indexes.length === 0) s.indexes = base.indexes;
       const seen = new Set();
-      s.indexes = s.indexes.slice(0, MAX_INDEXES).map((it, i) => {
+      s.indexes = s.indexes.slice(0, 10).map((it, i) => { // v0.2.4의 MAX_INDEXES=10
         // v0.2.4 defaultIndex 축약형 — `{ ...d, ...item }` 순서라 raw 키가 기본값을 덮어쓴다.
         const d = { id: "", title: `메모 ${i + 1}`, content: "", images: [] };
         const item = it && typeof it === "object" ? it : {};
@@ -704,9 +705,11 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     // --- 리마인더 UI 코어 (phase-03-task-02, R-02/03, D-2) ---
     // 설정/해제/삭제 코어의 store round-trip — 패널 팝오버·설정 탭이 호출하는 경로.
     // 저장본에 리마인더가 들어가고 enabled 토글·삭제가 그대로 반영돼야 한다.
+    // 반복은 플랜 권한(§4) — 왕복 검증은 현재 플랜이 허용하는 반복 값으로 한다(게이트 자체는 gate-repeat-core).
+    const rtRepeat = repeatAllowed(currentPlan(), "daily") ? "daily" : "none";
     const remA = await setReminder(idx.id, {
       at: localIso(Date.now() + 7200000).slice(0, 16),
-      repeat: "daily",
+      repeat: rtRepeat,
       note: "qa",
     });
     const raws1 = JSON.parse(await invoke("load_store"));
@@ -720,9 +723,9 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     check(
       "reminder-ui-roundtrip",
       !!remA &&
-        remA.repeat === "daily" &&
+        remA.repeat === rtRepeat &&
         st1?.enabled === true &&
-        st1?.repeat === "daily" &&
+        st1?.repeat === rtRepeat &&
         st2?.enabled === false &&
         st3 === undefined,
       `set=${!!remA} enabled=${st1?.enabled}->${st2?.enabled} removed=${st3 === undefined}`
@@ -1100,6 +1103,106 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     check("snip-pop-ime-block", editor.textContent === "IME_MARK", editor.textContent.slice(0, 40));
     snipPopEl.classList.add("hidden");
     editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+
+    // --- 라이선스·플랜 한도 (L-1~L-4, REPORT §4) ---
+    const tbl = (p) => {
+      const l = limits(p);
+      return [l.maxIndexes, l.maxImages, l.repeatReminders, l.maxUserTemplates, l.maxUserSnippets, l.customDataDir, l.snapshotsKeep, l.trashDays].join(",");
+    };
+    check(
+      "plan-limits-table",
+      tbl("free") === "5,2,false,3,3,false,3,7" &&
+        tbl("pro") === "20,10,true,Infinity,Infinity,true,24,90" &&
+        tbl("legacy") === "10,5,true,Infinity,Infinity,true,3,7" &&
+        LIMITS.pro.snapshotsDaily === 14 &&
+        tbl("bogus") === tbl("free"),
+      `free=${tbl("free")} pro=${tbl("pro")} legacy=${tbl("legacy")}`
+    );
+
+    let ent = null;
+    let entErr = "";
+    try {
+      ent = await invoke("get_entitlements");
+    } catch (err) {
+      entErr = String(err);
+    }
+    const lim = ent ? limits(ent.plan) : null;
+    check(
+      "entitlements-rust-agree",
+      !!ent &&
+        ["free", "pro", "legacy"].includes(ent.plan) &&
+        ent.plan === currentPlan() &&
+        ent.snapshots_keep === lim.snapshotsKeep &&
+        ent.snapshots_daily === lim.snapshotsDaily &&
+        ent.trash_days === lim.trashDays &&
+        ent.custom_data_dir === lim.customDataDir,
+      ent ? JSON.stringify({ plan: ent.plan, source: ent.source, snap: ent.snapshots_keep, trash: ent.trash_days }) : entErr
+    );
+
+    // L-4 — 활성화·해제는 설정 창 전용: 패널에서 부르면 ACL이 거절해야 한다(검증 오류가 아니라).
+    let aclMsg = "";
+    try {
+      await invoke("activate_license", { key: "GSM1-AAAA" });
+      aclMsg = "RESOLVED";
+    } catch (err) {
+      aclMsg = String(err);
+    }
+    check("license-acl-panel-denied", /not allowed/i.test(aclMsg), aclMsg.slice(0, 90));
+
+    // L-1 — migrate는 한도를 넘은 인덱스를 자르지 않는다(25개 → 25개, 내용 보존).
+    const many = {
+      version: 2,
+      indexes: Array.from({ length: 25 }, (_, i) => ({ id: "ov" + i, title: "초과" + i, content: `<p>초과메모${i} 본문</p>` })),
+    };
+    const kept = migrate(JSON.parse(JSON.stringify(many)));
+    check(
+      "migrate-keeps-over-limit",
+      kept.indexes.length === 25 && kept.indexes[24].id === "ov24" && kept.indexes[24].content.includes("초과메모24"),
+      `len=${kept.indexes.length}`
+    );
+    // 한도를 넘은 인덱스도 스트립 표시·검색 대상에 그대로 남는다(데이터가 갇히지 않음).
+    const overHit = search(kept, "초과메모22");
+    check(
+      "over-limit-visible-searchable",
+      visibleIndexes(kept).length === 25 && overHit.length === 1 && overHit[0].indexId === "ov22",
+      `visible=${visibleIndexes(kept).length} hit=${overHit.map((h) => h.indexId).join(",")}`
+    );
+
+    check(
+      "gate-add-index",
+      canAddIndex(4, "free") && !canAddIndex(5, "free") && !canAddIndex(8, "free") &&
+        canAddIndex(9, "legacy") && !canAddIndex(10, "legacy") &&
+        canAddIndex(19, "pro") && !canAddIndex(20, "pro")
+    );
+    check(
+      "gate-add-image",
+      canAddImage(1, "free") && !canAddImage(2, "free") && canAddImage(4, "legacy") && !canAddImage(5, "legacy") &&
+        canAddImage(9, "pro") && !canAddImage(10, "pro")
+    );
+    const builtins = [{ builtin: true }, { builtin: true }, { builtin: true }, { builtin: true }];
+    const userN = (n) => builtins.concat(Array.from({ length: n }, () => ({ builtin: false })));
+    check(
+      "gate-user-templates-snippets",
+      canAddUserItem("templates", userN(2), "free") && !canAddUserItem("templates", userN(3), "free") &&
+        !canAddUserItem("snippets", userN(3), "free") && canAddUserItem("snippets", userN(50), "pro") &&
+        canAddUserItem("templates", userN(50), "legacy")
+    );
+    check(
+      "gate-repeat-reminder",
+      !repeatAllowed("free", "daily") && !repeatAllowed("free", "weekly") && repeatAllowed("free", "none") &&
+        repeatAllowed("free", "daily", "daily") && repeatAllowed("pro", "weekly") && repeatAllowed("legacy", "daily")
+    );
+    // 코어 setReminder도 같은 게이트를 쓴다 — 현재 플랜 기준으로 결과가 갈린다.
+    const gateIdx = state.indexes[0];
+    const remBefore = (gateIdx.reminders || []).length;
+    const gr = await setReminder(gateIdx.id, { at: localIso(Date.now() + 3 * 86400000).slice(0, 16), repeat: "daily" });
+    const wantRepeat = repeatAllowed(currentPlan(), "daily");
+    check(
+      "gate-repeat-core",
+      wantRepeat ? !!gr && gr.repeat === "daily" : gr === null && (gateIdx.reminders || []).length === remBefore,
+      `plan=${currentPlan()} got=${gr ? gr.repeat : "null"}`
+    );
+    if (gr) await removeReminder(gateIdx.id, gr.id);
 
     // BUG-25: 긴 메모 입력 시 캐럿이 플로팅 툴바 아래로 가려지지 않아야 한다 —
     // Chromium이 캐럿을 스크롤포트 맨 아래 가장자리로 최소 스크롤하는데,

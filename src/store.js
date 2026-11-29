@@ -4,7 +4,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { THEMES } from "./themes.js";
 
 export const APP_NAME = "구석메모";
-export const MAX_INDEXES = 10;
+// 인덱스 수 한도는 src/entitlements.js의 limits(plan)이 "추가"에만 적용한다(L-1/L-2).
+// 데이터 계층에는 상한이 없다 — migrate는 어떤 플랜에서도 인덱스를 잘라 내지 않는다.
 // store.json 스키마 버전 — TD-03: 기존 `version` 키 재사용, migrate()의 단계 연쇄 대상.
 export const SCHEMA_VERSION = 2;
 
@@ -186,7 +187,8 @@ export function migrate(raw) {
   s.common = { ...base.common, ...(raw && raw.common ? raw.common : {}) };
   if (!Array.isArray(s.indexes) || s.indexes.length === 0) s.indexes = base.indexes;
   const seen = new Set();
-  s.indexes = s.indexes.slice(0, MAX_INDEXES).map((it, i) => {
+  // L-1 — 한도를 넘은 인덱스도 그대로 보존한다(Pro 해제·키 무효·외부 편집 후에도 데이터 삭제 없음).
+  s.indexes = s.indexes.map((it, i) => {
     const d = defaultIndex(i + 1);
     const item = it && typeof it === "object" ? it : {};
     // R-07 — hidden은 strict boolean 계약: v2 파일에서도 literal true만 숨김으로

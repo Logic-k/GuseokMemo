@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { state, initStore, saveStore, indexById, activeIndex, defaultIndex, applyTheme, MAX_INDEXES, visibleIndexes, ensureOneVisible, setIndexHidden as setIndexHiddenCore } from "./store.js";
+import { state, initStore, saveStore, indexById, activeIndex, defaultIndex, applyTheme, visibleIndexes, ensureOneVisible, setIndexHidden as setIndexHiddenCore } from "./store.js";
 import { applyTemplate } from "./templates.js";
+import { initEntitlements, onEntitlements, currentPlan, canAddIndex, upsellText } from "./entitlements.js";
 import { THEMES } from "./themes.js";
 import { getLayout, panelRect, STRIP_W } from "./layout.js";
 import { applyDarkMode, bindDarkMode } from "./darkmode.js";
@@ -28,7 +29,10 @@ let snapTimer = 0;
 let downstream = false;
 let pendingDelete = null; // { id, timer } — 우클릭으로 무장된 삭제 대기 핸들
 
-const showAdd = () => state.indexes.length < MAX_INDEXES;
+// L-1 — 한도는 "추가"만 막는다. 한도에 닿으면 Pro가 아닌 플랜에서는 + 자리를 잠금 표시로
+// 남겨 누르면 설정 › 라이선스로 안내하고(한도에 닿은 곳에서만 upsell), Pro 상한에서는 숨긴다.
+const canAdd = () => canAddIndex(state.indexes.length, currentPlan());
+const showAdd = () => canAdd() || currentPlan() !== "pro";
 
 function render() {
   listEl.innerHTML = "";
@@ -54,9 +58,10 @@ function render() {
   });
   if (showAdd()) {
     const add = document.createElement("div");
-    add.className = "handle-add";
+    const locked = !canAdd();
+    add.className = "handle-add" + (locked ? " locked" : "");
     add.textContent = "+";
-    add.title = "메모 추가";
+    add.title = locked ? upsellText("indexes", currentPlan()) : "메모 추가";
     listEl.appendChild(add);
   }
 }
@@ -77,12 +82,12 @@ let lastRenderSig = "";
 
 function layoutSig() {
   // 전체 개수는 + 버튼(ADD_H) 유무를, visible 개수는 스트립 높이를 바꾼다 — 둘 다 시그니처에 포함.
-  return [state.common.side, state.common.monitor, state.common.anchor, state.common.mode, state.indexes.length, visibleIndexes().length].join("|");
+  return [state.common.side, state.common.monitor, state.common.anchor, state.common.mode, state.indexes.length, visibleIndexes().length, showAdd()].join("|");
 }
 
 function renderSig() {
   const h = lay ? Math.round(lay.hh) : 96;
-  return activeId + "#" + h + "#" + visibleIndexes().map((i) => i.id + i.title + i.bg + i.fg).join(",");
+  return activeId + "#" + h + "#" + canAdd() + "#" + visibleIndexes().map((i) => i.id + i.title + i.bg + i.fg).join(",");
 }
 
 async function refresh() {
@@ -101,7 +106,7 @@ async function refresh() {
 // R-06/D-5 — 새 인덱스 생성. templateId가 있으면 코어 applyTemplate로 본문을
 // 채우고 템플릿 이름을 제목으로 쓴다(기존 빈 메모와 같은 저장·열림 경로).
 async function addIndex(templateId = null) {
-  if (!showAdd()) return;
+  if (!canAdd()) return;
   const n = state.indexes.length + 1;
   const fresh = defaultIndex(n);
   fresh.theme = (n - 1) % THEMES.length;
@@ -210,7 +215,7 @@ const PICK_PAD = 12;
 const PICK_MAX_H = 330;
 
 async function openTemplatePick() {
-  if (!showAdd()) return;
+  if (!canAdd()) return;
   const tplCount = (Array.isArray(state.templates) ? state.templates : []).filter(
     (t) => t && typeof t === "object"
   ).length;
@@ -322,7 +327,8 @@ function bindDrag() {
   });
 
   listEl.addEventListener("click", (e) => {
-    if (e.target.closest(".handle-add")) openTemplatePick();
+    if (e.target.closest(".handle-add.locked")) openLicenseUpsell();
+    else if (e.target.closest(".handle-add")) openTemplatePick();
   });
 
   listEl.addEventListener("contextmenu", (e) => {
@@ -425,7 +431,15 @@ function showConflictToast(p) {
 // CDP 테스트용 내부 훅
 window.__handles = { snapToEdge, addIndex, removeIndex, armDelete, step, openNthVisible, setIndexHidden, state: () => state, lay: () => lay, toasts: () => ({ live: toastLive.length, pending: toastPending.length }), pushToast, clearToasts, openTemplatePick, closeTemplatePick, pickOpen: () => pickOpen };
 
+// 한도에 닿은 + 클릭 — 설정 › 라이선스 탭을 열고 어떤 한도에 닿았는지 전한다.
+async function openLicenseUpsell() {
+  await invoke("open_settings").catch(() => {});
+  emitTo("settings", "guseok://open-tab", { tab: "license", hit: "indexes" }).catch(() => {});
+}
+
 async function boot() {
+  await initEntitlements();
+  onEntitlements(() => refresh());
   await initStore(async (_next, meta) => {
     // R-08 — 타 창/외부 저장의 darkMode를 즉시 반영 (html.dark 토글만 — 핸들 색은 인덱스 테마 유지).
     applyDarkMode(state.common.darkMode);
