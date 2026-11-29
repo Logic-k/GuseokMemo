@@ -270,7 +270,18 @@ fn write_file(p: &Path, f: &LicenseFile) -> Result<(), String> {
     let json = serde_json::to_string_pretty(f).map_err(|e| e.to_string())?;
     let tmp = p.with_extension("json.tmp");
     fs::write(&tmp, json).map_err(|e| format!("license.json 쓰기 실패: {e}"))?;
-    fs::rename(&tmp, p).map_err(|e| format!("license.json 교체 실패: {e}"))
+    // store.json 저장과 같은 Windows 점유(백신·인덱서) 재시도. 끝내 실패하면 tmp를 지워
+    // 다음 쓰기·읽기가 남은 조각을 보지 않게 한다(원본 license.json은 그대로).
+    crate::store_io::rename_with_retry(
+        &crate::store_io::RENAME_RETRY_DELAYS_MS,
+        || fs::rename(&tmp, p),
+        std::thread::sleep,
+    )
+    .map(|_| ())
+    .map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("license.json 교체 실패: {e}")
+    })
 }
 
 /// L-7 — v0.3.x 사용자 판정: 스키마 v2 이하이고 인덱스 데이터가 있는 store.json.
@@ -420,14 +431,18 @@ fn resolve(file: &LicenseFile, pubkey: &VerifyingKey, app_major: u32) -> Entitle
 }
 
 fn current_in(p: &Path) -> Entitlements {
+    current_with(p, &embedded_public_key(), app_major())
+}
+
+fn current_with(p: &Path, pubkey: &VerifyingKey, app_major: u32) -> Entitlements {
     let file = read_file(p);
     let mut e = resolve(
         file.as_ref()
             .ok()
             .and_then(|f| f.as_ref())
             .unwrap_or(&LicenseFile::default()),
-        &embedded_public_key(),
-        app_major(),
+        pubkey,
+        app_major,
     );
     if let Err(err) = file {
         e.key_error = Some(err);
@@ -444,14 +459,23 @@ pub fn current(app: &AppHandle) -> Entitlements {
 }
 
 fn activate_in(p: &Path, key: &str) -> Result<Entitlements, String> {
-    verify_key(key, &embedded_public_key(), app_major()).map_err(|e| e.message())?;
+    activate_with(p, key, &embedded_public_key(), app_major())
+}
+
+fn activate_with(
+    p: &Path,
+    key: &str,
+    pubkey: &VerifyingKey,
+    app_major: u32,
+) -> Result<Entitlements, String> {
+    verify_key(key, pubkey, app_major).map_err(|e| e.message())?;
     // 손상된 license.json이면 legacy 기록을 알 수 없으므로 덮어쓰지 않고 거절한다.
     let mut f = read_file(p)?.unwrap_or_default();
     f.schema = LICENSE_FILE_SCHEMA;
     f.key = canonical_key(key);
     f.activated_at = Some(now_secs());
     write_file(p, &f)?;
-    Ok(current_in(p))
+    Ok(current_with(p, pubkey, app_major))
 }
 
 /// 해제는 자가 신고(오프라인) — 키만 지우고 legacy 기록은 유지한다.
@@ -858,10 +882,31 @@ mod tests {
         fs::write(&p, "{not json").unwrap();
         assert!(!ensure_first_run_in(&d, r#"{"indexes":[{}]}"#).unwrap());
         assert!(deactivate_in(&p).is_err());
+        // 유효한 키라도 손상 파일 위에는 쓰지 않는다(legacy 기록을 알 수 없으므로).
+        let sk = signer(7);
+        assert!(activate_with(&p, &good_key(&sk), &sk.verifying_key(), 0).is_err());
         assert_eq!(fs::read_to_string(&p).unwrap(), "{not json");
         let e = current_in(&p);
         assert_eq!(e.plan, "free");
         assert!(e.key_error.is_some());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn activate_persists_canonical_key_and_keeps_legacy() {
+        let d = tmpdir("activate-ok");
+        let p = license_path_in(&d);
+        ensure_first_run_in(&d, r#"{"version":2,"indexes":[{"id":"a"}]}"#).unwrap();
+        let sk = signer(7);
+        let messy = format!(" {}\n", good_key(&sk).to_ascii_lowercase());
+        let e = activate_with(&p, &messy, &sk.verifying_key(), 0).unwrap();
+        assert_eq!((e.plan.as_str(), e.source.as_str()), ("pro", "key"));
+        let f = read_file(&p).unwrap().unwrap();
+        assert_eq!(f.key.as_deref(), Some(good_key(&sk).as_str()));
+        assert!(f.activated_at.is_some() && f.legacy.is_some());
+        assert!(!p.with_extension("json.tmp").exists());
+        // 재시작 = 파일에서 다시 해석해도 같은 결과
+        assert_eq!(current_with(&p, &sk.verifying_key(), 0).plan, "pro");
         let _ = fs::remove_dir_all(d);
     }
 

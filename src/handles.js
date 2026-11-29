@@ -87,7 +87,7 @@ function layoutSig() {
 
 function renderSig() {
   const h = lay ? Math.round(lay.hh) : 96;
-  return activeId + "#" + h + "#" + canAdd() + "#" + visibleIndexes().map((i) => i.id + i.title + i.bg + i.fg).join(",");
+  return activeId + "#" + h + "#" + currentPlan() + canAdd() + "#" + visibleIndexes().map((i) => i.id + i.title + i.bg + i.fg).join(",");
 }
 
 async function refresh() {

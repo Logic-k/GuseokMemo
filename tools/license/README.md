@@ -47,6 +47,11 @@ node tools/license/license.mjs issue --email buyer@example.com          # GUSEOK
 node tools/license/license.mjs verify GSM1-...        # license.rs의 PUBLIC_KEY_HEX로 검증
 ```
 
+## 테스트
+
+`npm test` — 개인 키 경로 가드(이 저장소, 다른 git 저장소의 루트·하위), keygen/issue/verify 왕복,
+이메일 해시, 앱(`license.rs`)과의 키 형식 일치를 확인한다. CI에서도 돈다.
+
 ## 개인 키를 커밋하지 않는다
 
 `.gitignore`가 `*.pem`, `*.key`, `guseok-license-*`를 막는다. 개인 키는 저장소 밖 경로에서만 읽고 쓰므로

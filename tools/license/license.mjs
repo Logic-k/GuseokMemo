@@ -22,9 +22,11 @@ const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 
+// 사용자 입력 오류 — 함수는 던지기만 하고, CLI 진입점이 메시지를 찍고 종료한다(테스트 가능).
+export class CliError extends Error {}
+
 function fail(msg) {
-  console.error("error: " + msg);
-  process.exit(1);
+  throw new CliError(msg);
 }
 
 function b32encode(buf) {
@@ -101,7 +103,7 @@ function realish(p) {
   while (!fs.existsSync(cur)) {
     rest.unshift(path.basename(cur));
     const up = path.dirname(cur);
-    if (up === cur) break;
+    if (up === cur) fail(`경로의 드라이브/루트가 없습니다: ${p}`);
     cur = up;
   }
   return path.join(fs.realpathSync.native(cur), ...rest);
@@ -125,14 +127,23 @@ function gitTopLevel(dir) {
   }
 }
 
-// 개인 키 경로 검사 — 이 저장소 안이거나 어떤 git 작업 트리 안이면 거부한다.
-export function assertOutsideRepo(p) {
+// 개인 키 경로 검사 — 이 저장소 안이거나 어떤 git 작업 트리(다른 저장소의 루트 포함) 안이면 거부한다.
+// p는 파일이든 폴더든(존재 여부 무관) 된다: 경로 자신부터 가장 가까운 존재하는 조상을 git에 묻는다.
+export function assertOutsideRepo(p, repoRoot = REPO_ROOT) {
   const abs = realish(p);
-  if (isInside(abs, realish(REPO_ROOT))) {
+  if (isInside(abs, realish(repoRoot))) {
     fail(`개인 키 경로가 저장소 안에 있습니다: ${abs}\n저장소 밖 폴더(예: %USERPROFILE%\\.guseok-license)를 쓰세요.`);
   }
-  let probe = path.dirname(abs);
-  while (!fs.existsSync(probe)) probe = path.dirname(probe);
+  let probe = abs;
+  for (;;) {
+    if (fs.existsSync(probe)) {
+      if (!fs.statSync(probe).isDirectory()) probe = path.dirname(probe);
+      break;
+    }
+    const up = path.dirname(probe);
+    if (up === probe) fail(`경로를 확인할 수 없습니다: ${abs}`);
+    probe = up;
+  }
   const top = gitTopLevel(probe);
   if (top) fail(`개인 키 경로가 git 작업 트리(${top}) 안에 있습니다: ${abs}`);
   return abs;
@@ -144,25 +155,23 @@ function publicHex(publicKey) {
   return der.subarray(der.length - 32).toString("hex");
 }
 
-function keygen(opts) {
+export function keygen(opts, repoRoot = REPO_ROOT) {
   if (!opts.out || opts.out === true) fail("--out <저장소 밖 폴더>가 필요합니다");
-  const dir = assertOutsideRepo(opts.out);
-  const keyPath = path.join(dir, "guseok-license-private.pem");
+  const dir = assertOutsideRepo(opts.out, repoRoot);
+  const keyPath = assertOutsideRepo(path.join(dir, "guseok-license-private.pem"), repoRoot);
   if (fs.existsSync(keyPath)) fail(`이미 개인 키가 있습니다(덮어쓰지 않음): ${keyPath}`);
   fs.mkdirSync(dir, { recursive: true });
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
   fs.writeFileSync(keyPath, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
   const hex = publicHex(publicKey);
   fs.writeFileSync(path.join(dir, "guseok-license-public.hex"), hex + "\n");
-  console.log("개인 키: " + keyPath + "  ← 백업하고 절대 커밋하지 마세요");
-  console.log("공개 키(hex): " + hex);
-  console.log('src-tauri/src/license.rs 의 PUBLIC_KEY_HEX 를 위 값으로 바꾸세요.');
+  return { keyPath, hex };
 }
 
-function loadPrivateKey(opts) {
+export function loadPrivateKey(opts, repoRoot = REPO_ROOT) {
   const p = opts.key && opts.key !== true ? opts.key : process.env.GUSEOK_LICENSE_KEY;
   if (!p) fail("--key <개인 키 경로> 또는 GUSEOK_LICENSE_KEY 가 필요합니다");
-  const abs = assertOutsideRepo(p);
+  const abs = assertOutsideRepo(p, repoRoot);
   return crypto.createPrivateKey(fs.readFileSync(abs));
 }
 
@@ -193,8 +202,8 @@ export function signKey(privateKey, payload) {
   return `${KEY_PREFIX}-${b32encode(Buffer.concat([bytes, sig]))}`;
 }
 
-function issue(opts) {
-  const privateKey = loadPrivateKey(opts);
+// 서명할 payload를 옵션에서 만들고 키 문자열을 돌려준다(입력 검증 포함).
+export function issueKey(privateKey, opts) {
   const plan = opts.plan && opts.plan !== true ? opts.plan : "pro";
   if (plan !== "pro" && plan !== "legacy") fail("--plan 은 pro 또는 legacy");
   const issued = opts.issued && opts.issued !== true ? opts.issued : today();
@@ -210,9 +219,7 @@ function issue(opts) {
   };
   if (!Number.isInteger(payload.max_major) || payload.max_major < 0) fail("--max-major 는 0 이상 정수");
   if (!Number.isInteger(payload.seats) || payload.seats < 1 || payload.seats > 99) fail("--seats 는 1~99");
-  const key = signKey(privateKey, payload);
-  console.error(JSON.stringify(payload));
-  console.log(key);
+  return { key: signKey(privateKey, payload), payload };
 }
 
 function embeddedPublicHex() {
@@ -222,10 +229,8 @@ function embeddedPublicHex() {
   return m[1];
 }
 
-function verify(opts) {
-  const text = opts._[1];
-  if (!text) fail("verify <키>");
-  const hex = opts.pub && opts.pub !== true ? opts.pub : embeddedPublicHex();
+// 키 문자열 검사 — { sigOk, payloadText, problems }. 형식 오류는 CliError.
+export function verifyKeyText(text, hex) {
   const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(hex, "hex")]);
   const pub = crypto.createPublicKey({ key: spki, format: "der", type: "spki" });
   const body = text.replace(/[\s-]/g, "").toUpperCase();
@@ -239,32 +244,53 @@ function verify(opts) {
   if (raw.length <= 64 || raw.length > 1024) fail("키 길이가 올바르지 않습니다");
   const payload = raw.subarray(0, raw.length - 64);
   const sig = raw.subarray(raw.length - 64);
-  const ok = crypto.verify(null, Buffer.concat([SIGN_CONTEXT, payload]), pub, sig);
-  console.log(ok ? "서명 유효" : "서명 무효");
-  console.log(payload.toString("utf8"));
-  if (!ok) process.exit(2);
+  const sigOk = crypto.verify(null, Buffer.concat([SIGN_CONTEXT, payload]), pub, sig);
+  const payloadText = payload.toString("utf8");
+  if (!sigOk) return { sigOk, payloadText, problems: ["서명 무효"] };
   // 서명이 맞아도 앱이 거부할 payload면 실패로 본다(앱 검증과 같은 규칙).
   let parsed = null;
   try {
-    parsed = JSON.parse(payload.toString("utf8"));
+    parsed = JSON.parse(payloadText);
   } catch {}
-  const problems = payloadProblems(parsed);
-  if (problems.length) {
-    console.log("payload 무효: " + problems.join(", "));
-    process.exit(3);
+  return { sigOk, payloadText, problems: payloadProblems(parsed) };
+}
+
+function main(opts) {
+  const cmd = opts._[0];
+  if (cmd === "keygen") {
+    const { keyPath, hex } = keygen(opts);
+    console.log("개인 키: " + keyPath + "  ← 백업하고 절대 커밋하지 마세요");
+    console.log("공개 키(hex): " + hex);
+    console.log("src-tauri/src/license.rs 의 PUBLIC_KEY_HEX 를 위 값으로 바꾸세요.");
+  } else if (cmd === "issue") {
+    const { key, payload } = issueKey(loadPrivateKey(opts), opts);
+    console.error(JSON.stringify(payload));
+    console.log(key);
+  } else if (cmd === "verify") {
+    const text = opts._[1];
+    if (!text) fail("verify <키>");
+    const r = verifyKeyText(text, opts.pub && opts.pub !== true ? opts.pub : embeddedPublicHex());
+    console.log(r.sigOk ? "서명 유효" : "서명 무효");
+    console.log(r.payloadText);
+    if (!r.sigOk) process.exit(2);
+    if (r.problems.length) {
+      console.log("payload 무효: " + r.problems.join(", "));
+      process.exit(3);
+    }
+    console.log("payload 유효");
+  } else {
+    console.log("usage: license.mjs keygen --out <dir> | issue --key <pem> (--order <id>|--email <addr>) [--plan pro|legacy] [--issued YYYY-MM-DD] [--max-major 1] [--seats 3] | verify <key> [--pub <hex>]");
+    process.exit(cmd ? 1 : 0);
   }
-  console.log("payload 유효");
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const opts = parseArgs(process.argv.slice(2));
-  const cmd = opts._[0];
-  if (cmd === "keygen") keygen(opts);
-  else if (cmd === "issue") issue(opts);
-  else if (cmd === "verify") verify(opts);
-  else {
-    console.log("usage: license.mjs keygen --out <dir> | issue --key <pem> (--order <id>|--email <addr>) [--plan pro|legacy] [--issued YYYY-MM-DD] [--max-major 1] [--seats 3] | verify <key> [--pub <hex>]");
-    process.exit(cmd ? 1 : 0);
+  try {
+    main(parseArgs(process.argv.slice(2)));
+  } catch (e) {
+    if (!(e instanceof CliError)) throw e;
+    console.error("error: " + e.message);
+    process.exit(1);
   }
 }

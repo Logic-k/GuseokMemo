@@ -1108,6 +1108,10 @@ function renderLicense() {
       if (Date.now() - deactivateArmed >= 4000) {
         deactivateArmed = Date.now();
         render();
+        // 4초 안에 다시 누르지 않으면 원래 버튼으로 되돌린다.
+        setTimeout(() => {
+          if (tab === "license" && deactivateArmed && Date.now() - deactivateArmed >= 4000) renderUnlessBusy();
+        }, 4100);
         return;
       }
       deactivateArmed = 0;

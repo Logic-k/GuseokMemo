@@ -52,13 +52,17 @@ pub fn load_store(app: AppHandle) -> Result<String, String> {
 /// 기다리는 백오프(ms) — 첫 시도는 즉시, 실패할 때마다 다음 간격만큼 대기 후 재시도.
 /// 총 대기 상한 300ms(최대 시도 4회)로 1초 미만 — 260ms 디바운스 저장 경로를 오래
 /// 붙잡지 않으면서 짧은 점유를 흡수한다 (TD-02, NFR-01).
-const RENAME_RETRY_DELAYS_MS: [u64; 3] = [50, 100, 150];
+pub(crate) const RENAME_RETRY_DELAYS_MS: [u64; 3] = [50, 100, 150];
 
 /// `rename`을 성공할 때까지 시도한다 — 첫 시도는 즉시, 이후 실패마다 `delays_ms`의
 /// 다음 간격만큼 `sleep`으로 기다린 뒤 재시도한다. 반환값은 성공까지 걸린 시도 횟수
 /// (1 = 첫 시도에 성공). 모든 시도가 실패하면 마지막 오류를 Err로 반환한다.
 /// rename/sleep을 주입받아 실제 파일 점유 없이도 재시도 순서를 검증할 수 있다.
-fn rename_with_retry<E, R, S>(delays_ms: &[u64], mut rename: R, mut sleep: S) -> Result<u32, E>
+pub(crate) fn rename_with_retry<E, R, S>(
+    delays_ms: &[u64],
+    mut rename: R,
+    mut sleep: S,
+) -> Result<u32, E>
 where
     R: FnMut() -> Result<(), E>,
     S: FnMut(Duration),
@@ -305,17 +309,25 @@ pub fn get_data_dir(app: AppHandle) -> Result<DataDirInfo, String> {
     Ok(data_dir_info(&dir))
 }
 
+/// §4 — 새 폴더 지정은 Pro·legacy 권한. 기본값 복귀(None)는 누구나 가능하고,
+/// 이미 지정된 폴더는 권한이 바뀌어도 계속 쓰인다(데이터를 가두지 않는다).
+fn data_dir_change_allowed(path: Option<&str>, custom_data_dir: bool) -> Result<(), String> {
+    if path.is_some() && !custom_data_dir {
+        return Err("저장 폴더 지정은 Pro 기능이에요".into());
+    }
+    Ok(())
+}
+
 /// 저장 폴더 지정/해제 — Some(dir): 존재·쓰기 확인 → 기존 store.json 복사·검증 →
 /// 포인터 갱신. None: 포인터 해제 후 기본 경로로 복귀(마찬가지로 복사 후 전환).
 /// 미존재·쓰기 불가·복사 실패는 Err — 기존 경로·데이터는 그대로 유지된다.
 #[tauri::command]
 pub fn set_data_dir(app: AppHandle, path: Option<String>) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    // §4 — 새 폴더 지정은 Pro·legacy 권한. 기본값 복귀(None)는 누구나 가능하고,
-    // 이미 지정된 폴더는 권한이 바뀌어도 계속 쓰인다(데이터를 가두지 않는다).
-    if path.is_some() && !crate::license::current(&app).custom_data_dir {
-        return Err("저장 폴더 지정은 Pro 기능이에요".into());
-    }
+    data_dir_change_allowed(
+        path.as_deref(),
+        crate::license::current(&app).custom_data_dir,
+    )?;
     let info = match set_data_dir_impl(&dir, path.as_deref()) {
         Ok(i) => i,
         Err(e) => {
@@ -626,6 +638,14 @@ pub fn save_conflict_copy(app: AppHandle, json: String) -> Result<String, String
 mod tests {
     use super::*;
     use std::time::UNIX_EPOCH;
+
+    #[test]
+    fn data_dir_change_gated_by_plan_but_reset_always_allowed() {
+        assert!(data_dir_change_allowed(Some("D:/sync"), false).is_err());
+        assert!(data_dir_change_allowed(Some("D:/sync"), true).is_ok());
+        assert!(data_dir_change_allowed(None, false).is_ok());
+        assert!(data_dir_change_allowed(None, true).is_ok());
+    }
 
     #[test]
     fn rename_retry_succeeds_on_first_attempt() {

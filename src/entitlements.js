@@ -83,6 +83,11 @@ export function repeatAllowed(plan, repeat, prevRepeat = "none") {
 // 한도에 닿은 곳에서만 쓰는 짧은 안내 — 상시 노출하지 않는다.
 export function upsellText(what, plan) {
   const pro = LIMITS.pro;
+  // Pro는 더 올릴 플랜이 없다 — 상한 안내만 한다(자기 자신을 권하지 않는다).
+  if (plan === "pro") {
+    if (what === "indexes") return `메모 인덱스는 ${pro.maxIndexes}개까지예요`;
+    if (what === "images") return `이미지는 메모당 ${pro.maxImages}장까지예요`;
+  }
   const label = PLAN_LABEL[plan] || "Free";
   const n = { indexes: [limits(plan).maxIndexes, pro.maxIndexes, "메모 인덱스", "개"], images: [limits(plan).maxImages, pro.maxImages, "이미지는 메모당", "장"] }[what];
   if (n) return `${label}: ${n[2]} ${n[0]}${n[3]}까지 · Pro는 ${n[1]}${n[3]}`;
@@ -126,6 +131,15 @@ function apply(next) {
   }
 }
 
+let refetchSeq = 0;
+async function refetch() {
+  const my = ++refetchSeq;
+  try {
+    const e = await invoke("get_entitlements");
+    if (my === refetchSeq) apply(e); // 늦게 도착한 이전 조회가 새 결과를 덮지 않게
+  } catch {}
+}
+
 // 창 부팅 시 1회. 실패(권한 없는 창 등)하면 Free로 남는다 — 생성만 막힐 뿐 데이터는 그대로.
 export function initEntitlements() {
   if (!initPromise) {
@@ -135,8 +149,10 @@ export function initEntitlements() {
       } catch (err) {
         console.warn("get_entitlements failed", err);
       }
-      // 설정 창의 활성화·해제는 Rust가 모든 창에 브로드캐스트한다.
-      await listen("guseok://entitlements", (e) => apply(e.payload)).catch(() => {});
+      // 설정 창의 활성화·해제는 Rust가 모든 창에 브로드캐스트한다. 이벤트는 어느 창이든
+      // emit할 수 있으므로 payload는 믿지 않고 "다시 조회하라"는 신호로만 쓴다 —
+      // 권한은 언제나 Rust(get_entitlements)의 서명 검증 결과에서만 온다.
+      await listen("guseok://entitlements", () => refetch()).catch(() => {});
       return current;
     })();
   }

@@ -1,5 +1,6 @@
 # L-4 — 라이선스 이전부터 있던 앱 커맨드 묶음. AppManifest 도입 전에는 모든 창이 모든
-# 앱 커맨드를 부를 수 있었으므로, 동작을 바꾸지 않도록 기존 창 전부에 이 세트를 준다.
+# 앱 커맨드를 부를 수 있었으므로, 동작을 바꾸지 않도록 주 창(handles·panel·settings·search)에
+# 이 세트를 준다. 보조 창 pick·toast는 store 읽기만 하므로 allow-load-store·allow-qa-log만 받는다.
 # 라이선스 커맨드(get_entitlements·activate_license·deactivate_license)는 여기 넣지 않는다.
 [[set]]
 identifier = "app-core"

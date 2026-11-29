@@ -762,6 +762,7 @@ fileInput.addEventListener("change", async () => {
   const files = Array.from(fileInput.files || []);
   busy = false;
   if (!files.length || !idx) return;
+  const before = idx.images.length;
   for (const file of files) {
     // L-1 — 추가만 막는다. 한도를 넘은 기존 이미지는 그대로 보이고 편집·삭제된다.
     if (!canAddImage(idx.images.length, currentPlan())) {
@@ -775,6 +776,8 @@ fileInput.addEventListener("change", async () => {
       toast("이미지를 읽지 못했어요");
     }
   }
+  // 한도로 한 장도 못 넣었으면 저장·"저장됨" 표시를 하지 않는다(바뀐 것이 없다).
+  if (idx.images.length === before) return;
   renderImages(idx);
   await saveStore({ immediate: true });
   flashSaved();

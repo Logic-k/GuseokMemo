@@ -1147,7 +1147,21 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     } catch (err) {
       aclMsg = String(err);
     }
-    check("license-acl-panel-denied", /not allowed/i.test(aclMsg), aclMsg.slice(0, 90));
+    let aclDe = "";
+    try {
+      await invoke("deactivate_license");
+      aclDe = "RESOLVED";
+    } catch (err) {
+      aclDe = String(err);
+    }
+    check("license-acl-panel-denied", /not allowed/i.test(aclMsg) && /not allowed/i.test(aclDe), aclMsg.slice(0, 60) + " | " + aclDe.slice(0, 60));
+    // 이벤트 위조로 권한을 얻을 수 없다 — 아무 창이나 emit할 수 있으므로 payload는 무시되고
+    // Rust 재조회 결과만 반영된다.
+    const planBefore = currentPlan();
+    const forged = planBefore === "pro" ? "free" : "pro";
+    await emit("guseok://entitlements", { plan: forged, source: "key", custom_data_dir: true });
+    await new Promise((r) => setTimeout(r, 400));
+    check("entitlements-event-forgery-ignored", currentPlan() === planBefore, `before=${planBefore} after=${currentPlan()} forged=${forged}`);
 
     // L-1 — migrate는 한도를 넘은 인덱스를 자르지 않는다(25개 → 25개, 내용 보존).
     const many = {
