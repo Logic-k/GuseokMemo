@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { THEMES } from "./themes.js";
+import { THEMES, DEFAULT_RATIO } from "./themes.js";
 
 export const APP_NAME = "구석메모";
 export const MAX_INDEXES = 10;
@@ -44,7 +44,7 @@ export const defaultIndex = (n = 1) => ({
   fontSize: 18,
   font: "system",
   opacity: 100,
-  ratio: "3:4",
+  ratio: DEFAULT_RATIO,
   mode: "peek",
   content: "",
   images: [],
@@ -71,7 +71,7 @@ const STARTERS = [
     title: "아이디어",
     theme: 3,
     content:
-      "<p>떠오른 생각을 바로 적어 두세요.</p><p><strong>Ctrl+Shift+M</strong> 으로 언제든 열 수 있습니다.</p>",
+      "<p>떠오른 생각을 바로 적어 두세요.</p><p><strong>Ctrl+Alt+N</strong> 로 언제든 열 수 있습니다.</p>",
   },
 ];
 
@@ -86,7 +86,10 @@ export const defaultState = () => {
       monitor: "auto",
       side: "right",
       mode: "mouse",
-      openKey: "ctrl_shift_m",
+      openKey: "ctrl_alt_n",
+      // 인덱스 이동 단축키 세트 — "bracket": Ctrl+Alt+[ / ] · Ctrl+Alt+1~0 (v0.4 기본),
+      // "arrow": Ctrl+Shift+↑ / ↓ · Ctrl+1~0 (v0.3 이하). 기존 store는 migrate가 "arrow"로 둔다.
+      navKeys: "bracket",
       searchKey: "ctrl_shift_f", // v2 — 검색 창 전역키 (R-01, D-1). 구 store는 common merge로 기본값 채움
       peekDelay: 350,
       toggleBy: "chip",
@@ -120,6 +123,9 @@ export let state = defaultState();
 
 let saveTimer = null;
 let externalHandler = null;
+// B-6 — 업데이트 설치 직전 플러시: 창마다 자기만 아는 대기 편집(예: panel의 본문 디바운스)을
+// state에 반영하는 훅. 반영할 것이 있었으면 true를 돌려준다.
+let flushHook = null;
 const WIN_LABEL = getCurrentWindow().label;
 
 // OQ-03 — 디스크와 동기화된 마지막 state 직렬화. 외부 변경(src:"external") 도착
@@ -184,6 +190,8 @@ export function migrate(raw) {
   const base = defaultState();
   const s = { ...base, ...(raw && typeof raw === "object" ? raw : {}) };
   s.common = { ...base.common, ...(raw && raw.common ? raw.common : {}) };
+  // v0.3 이하 store(navKeys 없음)는 쓰던 이동 단축키(Ctrl+Shift+↑/↓, Ctrl+숫자)를 그대로 유지한다.
+  if (raw && raw.common && typeof raw.common.navKeys !== "string") s.common.navKeys = "arrow";
   if (!Array.isArray(s.indexes) || s.indexes.length === 0) s.indexes = base.indexes;
   const seen = new Set();
   s.indexes = s.indexes.slice(0, MAX_INDEXES).map((it, i) => {
@@ -216,6 +224,16 @@ export async function initStore(onExternal) {
   } catch (err) {
     console.warn("store load failed", err);
   }
+  // B-6 — 업데이트 설치 전 "모든 창 즉시 저장" 요청. 대기 중인 편집이 있으면 바로 저장하고
+  // 결과를 알린다(updates.js flushAllWindows가 응답을 모은다).
+  await listen("guseok://flush-request", async (event) => {
+    const id = event.payload && event.payload.id;
+    let dirty = false;
+    try {
+      dirty = await flushPendingSave();
+    } catch {}
+    emit("guseok://flush-ack", { id, win: WIN_LABEL, dirty }).catch(() => {});
+  });
   await listen("guseok://store", (event) => {
     try {
       const payload = JSON.parse(event.payload);
@@ -265,19 +283,15 @@ export async function initStore(onExternal) {
   });
 }
 
+// 진행 중인 save_store 호출 — flushPendingSave가 이미 발화한 저장의 완료까지 기다리게 한다.
+const savesInFlight = new Set();
+
 export function saveStore({ immediate = false } = {}) {
   if (saveTimer) clearTimeout(saveTimer);
-  const run = async () => {
-    const json = JSON.stringify(state);
-    try {
-      // 저장 성공 시 Rust 쪽에서 guseok://store 를 브로드캐스트한다(pagehide 플러시도 전파됨).
-      await invoke("save_store", { json });
-      // 저장 성공 — 디스크 기준선 갱신. 실패하면 기준선이 옛날 그대로라 state는
-      // 계속 "미저장"으로 남고, 다음 외부 변경이 충돌로 판정된다(보존 대상 정확).
-      lastSavedJson = json;
-    } catch (err) {
-      console.warn("store save failed", err);
-    }
+  const run = () => {
+    const p = writeState();
+    savesInFlight.add(p);
+    return p.finally(() => savesInFlight.delete(p));
   };
   if (immediate) return run();
   return new Promise((resolve) => {
@@ -286,6 +300,44 @@ export function saveStore({ immediate = false } = {}) {
       run().then(resolve, resolve);
     }, 260);
   });
+}
+
+async function writeState() {
+  const json = JSON.stringify(state);
+  try {
+    // 저장 성공 시 Rust 쪽에서 guseok://store 를 브로드캐스트한다(pagehide 플러시도 전파됨).
+    await invoke("save_store", { json });
+    // 저장 성공 — 디스크 기준선 갱신. 실패하면 기준선이 옛날 그대로라 state는
+    // 계속 "미저장"으로 남고, 다음 외부 변경이 충돌로 판정된다(보존 대상 정확).
+    lastSavedJson = json;
+  } catch (err) {
+    console.warn("store save failed", err);
+  }
+}
+
+export function setFlushHook(fn) {
+  flushHook = typeof fn === "function" ? fn : null;
+}
+
+// 대기 중인 저장(디바운스)과 창별 미반영 편집을 즉시 디스크에 쓴다. 대기한 것이 없으면
+// 아무것도 쓰지 않는다 — 오래된 사본으로 다른 창의 최신 저장을 덮지 않기 위해서다.
+export async function flushPendingSave() {
+  let dirty = false;
+  try {
+    dirty = flushHook ? flushHook() === true : false;
+  } catch {}
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    dirty = true;
+  }
+  if (dirty) await saveStore({ immediate: true });
+  // 디바운스가 이미 발화해 진행 중인 저장(대기 타이머 없음)도 디스크 쓰기가 끝날 때까지 기다린다.
+  if (savesInFlight.size) {
+    dirty = true;
+    await Promise.allSettled([...savesInFlight]);
+  }
+  return dirty;
 }
 
 window.addEventListener("pagehide", () => {

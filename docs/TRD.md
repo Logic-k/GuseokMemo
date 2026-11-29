@@ -2,7 +2,7 @@
 topic: 구석메모 다음 개발 사이클 기술 결정
 updated: 2026-11-18
 status: draft — 일부 잠정(TD-09/10), OQ 의존 표시
-inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
+inputs: docs/PRD.md (리서치 노트는 저장소 밖 보관)
 ---
 
 # TRD — 구석메모 다음 개발 사이클 기술 결정

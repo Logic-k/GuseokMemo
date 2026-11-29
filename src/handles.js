@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { state, initStore, saveStore, indexById, activeIndex, defaultIndex, applyTheme, MAX_INDEXES, visibleIndexes, ensureOneVisible, setIndexHidden as setIndexHiddenCore } from "./store.js";
 import { applyTemplate } from "./templates.js";
 import { THEMES } from "./themes.js";
+import { shortcutArgs } from "./shortcuts.js";
 import { getLayout, panelRect, STRIP_W } from "./layout.js";
 import { applyDarkMode, bindDarkMode } from "./darkmode.js";
 import {
@@ -517,19 +518,26 @@ async function boot() {
   // 부팅 리스너 등록 완료 통지 (--selftest / --demo 시작 emit 레이스 방지)
   invoke("window_ready").catch(() => {});
 
-  invoke("register_shortcuts", { preset: state.common.openKey || "ctrl_shift_m", enabled: true, searchKey: state.common.searchKey || "ctrl_shift_f" })
-    .then(() => invoke("qa_log", { msg: "PASS shortcuts :: " + (state.common.openKey || "ctrl_shift_m") }))
+  const scArgs = shortcutArgs(state.common);
+  invoke("register_shortcuts", scArgs)
+    .then(() => invoke("qa_log", { msg: "PASS shortcuts :: " + scArgs.preset + " nav=" + scArgs.navKeys }))
     .catch((e) => invoke("qa_log", { msg: "FAIL shortcuts :: " + String(e) }));
 
-  // 자동 업데이트 — 시작 5초 뒤 GitHub Release 확인, 새 버전이 있으면 설치 후 재시작
+  // 업데이트 확인 — 시작 5초 뒤 공개 릴리스 저장소 확인. 새 버전이 있으면 변경 내용을 보여 주고
+  // 설치 여부를 묻는다(B-6: 동의 없이 설치하지 않음). "다음에"면 다음 실행 때 다시 묻는다.
   if (!import.meta.env.DEV) {
     setTimeout(async () => {
       try {
-        const { checkForUpdate, installUpdate } = await import("./updates.js");
+        const { checkForUpdate, askToInstall, installUpdate } = await import("./updates.js");
         const u = await checkForUpdate();
         if (u) {
-          invoke("qa_log", { msg: "update found v" + u.version + " — installing" }).catch(() => {});
-          await installUpdate(u);
+          invoke("qa_log", { msg: "update found v" + u.version + " — asking" }).catch(() => {});
+          if (await askToInstall(u)) {
+            invoke("qa_log", { msg: "update v" + u.version + " — user chose install" }).catch(() => {});
+            await installUpdate(u);
+          } else {
+            invoke("qa_log", { msg: "update v" + u.version + " — user chose later" }).catch(() => {});
+          }
         }
       } catch (e) {
         invoke("qa_log", { msg: "update check failed :: " + String(e) }).catch(() => {});

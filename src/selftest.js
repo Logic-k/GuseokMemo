@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow, getAllWindows } from "@tauri-apps/api/window";
-import { state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
+import { saveStore, flushPendingSave, state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
 import { setReminder, removeReminder, setReminderEnabled, reminderStatus, toastEnqueue, TOAST_MAX } from "./reminders.js";
 import { getLayout, panelRect } from "./layout.js";
 import { extractText, search } from "./search.js";
 import { applyTemplate, insertSnippet, snippetValues } from "./templates.js";
 import { applyDarkMode, resolveDark } from "./darkmode.js";
+import { ratioValue, ratioOptions, THEMES } from "./themes.js";
+import { shortcutArgs, indexJumpNumber } from "./shortcuts.js";
+import { businessRows, LEGAL_DOCS } from "./about.js";
 
 function caretToEnd(el) {
   const r = document.createRange();
@@ -151,10 +154,72 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     chip.click();
     await save();
     const modeRaw = await invoke("load_store");
-    check("mode-ice", idx.mode === "ice" && modeRaw.includes('"mode":"ice"'), String(idx.mode));
+    check("mode-ice", idx.mode === "ice" && modeRaw.includes('"mode":"ice"') && chip.textContent === "고정", String(idx.mode) + "/" + chip.textContent);
     chip.click();
     await save();
-    check("mode-peek", idx.mode === "peek", String(idx.mode));
+    check("mode-peek", idx.mode === "peek" && chip.textContent === "자동", String(idx.mode) + "/" + chip.textContent);
+
+    // B-3 — 고유 프리셋 + 이전 저장값 유지(비율·단축키 세트).
+    check(
+      "preset-legacy-ratio",
+      Math.abs(ratioValue("3:4") - 0.75) < 1e-9 && Math.abs(ratioValue("4:5") - 0.8) < 1e-9 &&
+        ratioOptions("16:9").some((o) => o.id === "16:9") && !ratioOptions("4:5").some((o) => o.id === "16:9"),
+      String(ratioValue("3:4"))
+    );
+    check("preset-themes", THEMES.length === 6 && THEMES[0].name === "종이", THEMES.map((t) => t.name).join(","));
+    const legacyCommon = migrate({ version: 2, common: { openKey: "ctrl_shift_m" }, indexes: [{ id: "a1" }] }).common;
+    const freshCommon = migrate({ version: 2, common: { openKey: "ctrl_alt_n", navKeys: "bracket" }, indexes: [{ id: "a1" }] }).common;
+    check(
+      "preset-legacy-keys",
+      legacyCommon.navKeys === "arrow" && shortcutArgs(legacyCommon).preset === "ctrl_shift_m" && freshCommon.navKeys === "bracket" &&
+        indexJumpNumber({ key: "3", ctrlKey: true, altKey: false }, "arrow") === 3 &&
+        indexJumpNumber({ key: "3", ctrlKey: true, altKey: false }, "bracket") === 0 &&
+        indexJumpNumber({ key: "0", code: "Digit0", ctrlKey: true, altKey: true }, "bracket") === 10,
+      JSON.stringify({ l: legacyCommon.navKeys, f: freshCommon.navKeys })
+    );
+
+    // B-6 — 업데이트 설치 전 플러시: 디바운스 대기 중인 저장이 즉시 디스크에 반영되고 panel이 응답한다.
+    {
+      const { flushAllWindows, updatePromptText } = await import("./updates.js");
+      const marker = "flush-" + Date.now().toString(36);
+      const prevContent = idx.content;
+      idx.content = "<p>" + marker + "</p>";
+      saveStore(); // 260ms 디바운스 대기 상태로 둔다
+      const acks = await flushAllWindows(3000);
+      const flushedRaw = await invoke("load_store");
+      const mine = acks.find((a) => a.win === getCurrentWindow().label);
+      check("update-flush", flushedRaw.includes(marker) && !!mine && mine.dirty === true, JSON.stringify(acks));
+      // 이미 발화해 진행 중인 저장(대기 타이머 없음)도 플러시가 끝날 때까지 기다린다.
+      const marker2 = "inflight-" + Date.now().toString(36);
+      idx.content = "<p>" + marker2 + "</p>";
+      saveStore({ immediate: true }); // await 하지 않음 — 진행 중 상태로 둔다
+      const inflightDirty = await flushPendingSave();
+      const inflightRaw = await invoke("load_store");
+      check("update-flush-inflight", inflightDirty === true && inflightRaw.includes(marker2), String(inflightDirty));
+      idx.content = prevContent;
+      await save();
+      const txt = updatePromptText({ version: "9.9.9", currentVersion: "0.4.0", body: "검색 개선" });
+      check("update-prompt", txt.includes("v9.9.9") && txt.includes("검색 개선") && txt.includes("저장한 뒤"), txt.slice(0, 40));
+    }
+
+    // B-11 — 정보 탭 데이터: 사업자 정보 행과 번들 문서 4종을 실제로 읽을 수 있어야 한다.
+    {
+      const rows = businessRows();
+      const docs = [];
+      for (const d of LEGAL_DOCS) {
+        try {
+          const text = await invoke("read_legal_doc", { name: d.id });
+          if (text.length > 200) docs.push(d.id);
+        } catch {}
+      }
+      let rejected = false;
+      try {
+        await invoke("read_legal_doc", { name: "../store.json" });
+      } catch {
+        rejected = true;
+      }
+      check("about-legal-docs", rows.length >= 6 && docs.length === LEGAL_DOCS.length && rejected, docs.join(",") + " biz=" + rows.length);
+    }
 
     const win = getCurrentWindow();
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -313,7 +378,10 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
       mvKeep.futureField?.nested === 1 &&
         mvKeep.indexes[0].content === V1_STORE.indexes[0].content &&
         mvKeep.indexes[1].images.length === 1 &&
-        mvKeep.common.lastIndexId === V1_STORE.common.lastIndexId
+        mvKeep.common.lastIndexId === V1_STORE.common.lastIndexId &&
+        // v0.3 이하 store(common 있음, navKeys 없음)는 쓰던 열기 키·이동 단축키 세트를 유지한다.
+        mvKeep.common.openKey === "ctrl_shift_m" &&
+        mvKeep.common.navKeys === "arrow"
     );
     // 구버전 백업(필드 일부 누락·형식 오류) — settings 복원 경로(migrate→Object.assign)와 동일하게 정규화
     const oldBackup = {
@@ -345,7 +413,9 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
         restored.indexes[4].reminders[0].repeat === "none" &&
         restored.indexes[4].reminders[0].enabled === true &&
         restored.common.darkMode === "system" &&
-        restored.common.openKey === "ctrl_shift_m",
+        // common 이 없는 백업은 현재 기본값으로 채워진다(v0.4 단축키 세트).
+        restored.common.openKey === "ctrl_alt_n" &&
+        restored.common.navKeys === "bracket",
       `ids=${restored.indexes.map((i) => i.id).join(",")}`
     );
 
@@ -830,7 +900,9 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     {
       const sib = visibleIndexes()[0];
       state.common.lastIndexId = hTarget.id; // 숨긴 인덱스를 가리키게 둬 변경 관찰을 확실하게
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true }));
+      // 번호 열기 수식키는 이동 단축키 세트를 따른다(bracket: Ctrl+Alt, arrow: Ctrl).
+      const altKey = (state.common.navKeys || "bracket") !== "arrow";
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "1", code: "Digit1", ctrlKey: true, altKey, bubbles: true, cancelable: true }));
       const ctrlOk = await waitFor(() => state.common.lastIndexId === sib.id, 4000);
       check("hidden-ctrl-n-skip", ctrlOk && !!sib && sib.id !== hTarget.id, `lastId=${state.common.lastIndexId} want=${sib && sib.id}`);
     }

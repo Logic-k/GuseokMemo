@@ -6,7 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { state, initStore, saveStore, defaultIndex, applyTheme, migrate, MAX_INDEXES, ensureOneVisible, setIndexHidden, defaultTemplate, defaultSnippet } from "./store.js";
 import { insertSnippet } from "./templates.js";
-import { THEMES, RATIOS, FONTS } from "./themes.js";
+import { THEMES, FONTS, ratioOptions, FONT_SIZE_MIN, FONT_SIZE_MAX, OPACITY_MIN } from "./themes.js";
+import { OPEN_KEYS, LEGACY_OPEN_KEYS, SEARCH_KEYS, NAV_KEYS, LEGACY_NAV_KEYS, withLegacy, shortcutArgs, DEFAULT_OPEN_KEY, DEFAULT_SEARCH_KEY, DEFAULT_NAV_KEYS } from "./shortcuts.js";
 import {
   setReminder,
   removeReminder,
@@ -19,6 +20,7 @@ import {
   toLocalIso,
 } from "./reminders.js";
 import { DARK_MODES, applyDarkMode, bindDarkMode } from "./darkmode.js";
+import { renderAbout } from "./about.js";
 
 const win = getCurrentWindow();
 const tabsEl = document.getElementById("tabs");
@@ -42,20 +44,6 @@ const EYE_ON =
 const EYE_OFF =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20 20 4"/><path d="M9.8 6a9.4 9.4 0 0 1 2.2-.3c6 0 9.5 6.4 9.5 6.4a17 17 0 0 1-3.1 3.9M6.3 7.8A15.6 15.6 0 0 0 2.5 12S6 18.4 12 18.4c1.1 0 2.1-.2 3-.5"/></svg>';
 
-const OPEN_KEYS = [
-  { id: "ctrl_shift_m", label: "Ctrl + Shift + M" },
-  { id: "alt_m", label: "Ctrl + Alt + M" },
-  { id: "shift_space", label: "Ctrl + Shift + Space" },
-  { id: "f9", label: "F9" },
-];
-
-// 검색 창 전역키 — 열기 프리셋과 겹치지 않는 별도 키셋 (main.rs shortcut_keys와 동기).
-const SEARCH_KEYS = [
-  { id: "ctrl_shift_f", label: "Ctrl + Shift + F" },
-  { id: "ctrl_f", label: "Ctrl + F" },
-  { id: "alt_f", label: "Ctrl + Alt + F" },
-  { id: "f3", label: "F3" },
-];
 
 function status(msg) {
   statusEl.textContent = msg;
@@ -230,6 +218,18 @@ function renderTabs() {
     render();
   };
   tabsEl.appendChild(stTab);
+
+  // B-11 — 정보 탭: 버전·사업자 정보·약관·제3자 고지. 탭열 맨 끝 고정.
+  const aboutTab = el("button", "tab" + (tab === "about" ? " on" : ""), "");
+  aboutTab.id = "aboutTab";
+  aboutTab.innerHTML =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.2M12 7.8v.1"/></svg>' +
+    "<span>정보</span>";
+  aboutTab.onclick = () => {
+    tab = "about";
+    render();
+  };
+  tabsEl.appendChild(aboutTab);
 }
 
 /* ---------------- common ---------------- */
@@ -293,17 +293,25 @@ function renderCommon() {
   );
 
   bodyEl.appendChild(
-    row("열기 / 닫기 단축키", "Ctrl+1~9 로 인덱스를 바로 열 수 있어요.", select(OPEN_KEYS, state.common.openKey, async (v) => {
+    row("열기 / 닫기 단축키", "어느 창에서든 메모를 열고 닫습니다.", select(withLegacy(OPEN_KEYS, LEGACY_OPEN_KEYS, state.common.openKey), state.common.openKey || DEFAULT_OPEN_KEY, async (v) => {
       state.common.openKey = v;
-      await invoke("register_shortcuts", { preset: v, enabled: true, searchKey: state.common.searchKey || "ctrl_shift_f" }).catch(() => {});
+      await invoke("register_shortcuts", shortcutArgs(state.common)).catch(() => {});
       await commit();
     }))
   );
 
   bodyEl.appendChild(
-    row("검색 단축키", "모든 메모의 제목·본문을 찾는 검색 창을 엽니다.", select(SEARCH_KEYS, state.common.searchKey || "ctrl_shift_f", async (v) => {
+    row("검색 단축키", "모든 메모의 제목·본문을 찾는 검색 창을 엽니다.", select(SEARCH_KEYS, state.common.searchKey || DEFAULT_SEARCH_KEY, async (v) => {
       state.common.searchKey = v;
-      await invoke("register_shortcuts", { preset: state.common.openKey || "ctrl_shift_m", enabled: true, searchKey: v }).catch(() => {});
+      await invoke("register_shortcuts", shortcutArgs(state.common)).catch(() => {});
+      await commit();
+    }))
+  );
+
+  bodyEl.appendChild(
+    row("인덱스 이동 단축키", "이전·다음 인덱스, 그리고 메모 창에서 번호로 바로 열기.", select(withLegacy(NAV_KEYS, LEGACY_NAV_KEYS, state.common.navKeys), state.common.navKeys || DEFAULT_NAV_KEYS, async (v) => {
+      state.common.navKeys = v;
+      await invoke("register_shortcuts", shortcutArgs(state.common)).catch(() => {});
       await commit();
     }))
   );
@@ -324,7 +332,7 @@ function renderCommon() {
   delay.addEventListener("change", () => commit());
   const delayWrap = el("div", "row-ctrl");
   delayWrap.append(delay, delayVal);
-  bodyEl.appendChild(row("자동 접힘 지연", "빼꼼 모드에서 마우스가 떠난 뒤 접히기까지.", delayWrap));
+  bodyEl.appendChild(row("자동 접힘 지연", "자동 접힘 모드에서 마우스가 떠난 뒤 접히기까지.", delayWrap));
 
   bodyEl.appendChild(
     row("맞춤법 검사", "입력할 때 빨간 밑줄로 표시합니다.", checkbox(state.common.spellcheck, async (v) => {
@@ -385,14 +393,19 @@ function renderCommon() {
     updBtn.disabled = true;
     updStatus.textContent = "확인 중…";
     try {
-      const { checkForUpdate, installUpdate } = await import("./updates.js");
+      const { checkForUpdate, askToInstall, installUpdate } = await import("./updates.js");
       const u = await checkForUpdate();
       if (!u) {
         updStatus.textContent = "최신 버전입니다";
       } else {
-        updStatus.textContent = "v" + u.version + " 설치 중…";
-        await installUpdate(u, () => {});
-        updStatus.textContent = "재시작합니다";
+        updStatus.textContent = "v" + u.version + " 있음";
+        if (await askToInstall(u)) {
+          updStatus.textContent = "v" + u.version + " 내려받는 중…";
+          await installUpdate(u, () => {});
+          updStatus.textContent = "재시작합니다";
+        } else {
+          updStatus.textContent = "v" + u.version + " · 다음에 설치";
+        }
       }
     } catch (err) {
       updStatus.textContent = "확인 실패: " + String(err).slice(0, 40);
@@ -400,7 +413,7 @@ function renderCommon() {
     updBtn.disabled = false;
   };
   updWrap.append(updBtn, updStatus);
-  bodyEl.appendChild(row("업데이트", "GitHub에서 새 버전을 확인하고 자동으로 설치합니다.", updWrap));
+  bodyEl.appendChild(row("업데이트", "새 버전이 있으면 변경 내용을 보여 주고, 설치할지 묻습니다.", updWrap));
 }
 
 /* ---------------- index ---------------- */
@@ -444,7 +457,7 @@ function renderIndex(idx) {
   bodyEl.appendChild(row("손잡이 순서", "위아래 순서를 바꿉니다.", orderWrap));
 
   bodyEl.appendChild(
-    row("글자 크기", "Ctrl + 휠 로도 바꿀 수 있어요.", numberStepper(idx.fontSize, 10, 40, async (v) => {
+    row("글자 크기", "Ctrl + 휠 로도 바꿀 수 있어요.", numberStepper(idx.fontSize, FONT_SIZE_MIN, FONT_SIZE_MAX, async (v) => {
       idx.fontSize = v;
       await commit();
     }))
@@ -468,7 +481,7 @@ function renderIndex(idx) {
   THEMES.forEach((t, i) => {
     const sw = el("button", "swatch");
     sw.style.background = t.bg;
-    sw.classList.toggle("on", i === idx.theme); // 선택 테두리는 .swatch.on 토큰이 그린다 (다크 대응)
+    sw.classList.toggle("on", i === idx.theme && String(idx.bg).toLowerCase() === t.bg.toLowerCase()); // 선택 테두리는 .swatch.on 토큰이 그린다 (다크 대응)
     sw.title = t.name;
     sw.onclick = async () => {
       applyTheme(idx, i);
@@ -503,7 +516,7 @@ function renderIndex(idx) {
 
   const op = document.createElement("input");
   op.type = "range";
-  op.min = "25";
+  op.min = String(OPACITY_MIN);
   op.max = "100";
   op.step = "5";
   op.value = idx.opacity;
@@ -522,7 +535,7 @@ function renderIndex(idx) {
   bodyEl.appendChild(el("div", "section-title", "모양"));
 
   bodyEl.appendChild(
-    row("메모 비율", "손잡이 높이를 기준으로 크기가 정해집니다.", select(RATIOS.map((r) => ({ id: r.id, label: r.label })), idx.ratio, async (v) => {
+    row("메모 비율", "손잡이 높이를 기준으로 크기가 정해집니다.", select(ratioOptions(idx.ratio), idx.ratio, async (v) => {
       idx.ratio = v;
       await commit();
     }))
@@ -951,6 +964,7 @@ function render() {
   if (tab === "reminders") renderReminders();
   else if (tab === "templates") renderTemplates();
   else if (tab === "storage") renderStorage();
+  else if (tab === "about") renderAbout(bodyEl, { el, row, version: appVersion });
   else if (idx) renderIndex(idx);
   else renderCommon();
 }
@@ -993,6 +1007,7 @@ async function boot() {
     else if (t === "reminders") tab = "reminders";
     else if (t === "templates") tab = "templates";
     else if (t === "storage") tab = "storage";
+    else if (t === "about") tab = "about";
     renderUnlessBusy();
   });
   try {
@@ -1004,6 +1019,7 @@ async function boot() {
   else if (forcedTab === "reminders") tab = "reminders";
   else if (forcedTab === "templates") tab = "templates";
   else if (forcedTab === "storage") tab = "storage";
+  else if (forcedTab === "about") tab = "about";
   render();
 
   document.getElementById("closeBtn").onclick = () => win.close();

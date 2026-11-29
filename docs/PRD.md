@@ -12,11 +12,10 @@ base: v0.2.4 (selftest 26/26)
 - **제품**: 구석메모 — 화면 가장자리 인덱스 손잡이로 여는 Windows 메모 앱
   (Tauri 2 + WebView2 + Vanilla JS, 로컬 전용, v0.2.4 완성 단계).
 - **목적**: "메모 10개짜리 도구"를 넘어 사무실 개인 생산성 허브로 쓸 만한 빈 기능을
-  리서치 합의 우선순위대로 채운다 — **무료 Peekom 이상**의 견고화 + 없는 기능의 신중한 추가.
-- **사용자**: 개발자 본인 1인 + GitHub 무료 배포로 "Peekom Plus 기능을 무료로 쓰고 싶은
-  소규모 사무실" 일반 Windows 사용자.
-- **근거**: `research/guseok-memo-roadmap.md`(confidence: high),
-  `research/raw/q01..q04.md`, `research/review/round-1.md`, `docs/IDEA.md`.
+  리서치 합의 우선순위대로 채운다 — 기존 기능의 견고화 + 검색·리마인더 같은 차별 기능의 신중한 추가.
+- **사용자**: 개발자 본인 1인 + GitHub 배포로 가볍고 로컬 전용인 메모 도구가 필요한
+  소규모 사무실 일반 Windows 사용자.
+- **근거**: 내부 리서치 노트(저장소 밖 보관, confidence: high), `docs/IDEA.md`.
 
 ## 2. 핵심 흐름 (US)
 

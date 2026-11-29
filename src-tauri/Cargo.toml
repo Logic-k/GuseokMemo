@@ -4,6 +4,9 @@ version = "0.3.2"
 description = "Edge memo for the office desktop"
 edition = "2021"
 rust-version = "1.90"
+# 자체 상용 크레이트 — crates.io 에 게시하지 않으며 cargo-about 고지 대상에서 빠진다.
+publish = false
+license-file = "../docs/legal/EULA.md"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -179,15 +179,26 @@ pub fn place_handles(
     Ok(())
 }
 
-/// 전역 단축키 목록 — toggle(열기)은 preset, prev/next는 고정, search는
-/// search_preset(common.searchKey). 검색 키 옵션은 열기 프리셋과 겹치지 않는
+/// 전역 단축키 목록 — toggle(열기)은 preset, prev/next는 nav_preset(common.navKeys),
+/// search는 search_preset(common.searchKey). 검색 키 옵션은 열기 프리셋과 겹치지 않는
 /// 별도 키셋이라 중복 등록이 구조적으로 불가능하다 (D-1: 기본 Ctrl+Shift+F).
-fn shortcut_keys(preset: &str, search_preset: &str) -> Vec<(String, String)> {
+/// v0.3 이하 프리셋 값(ctrl_shift_m·alt_m·shift_space·f9, nav "arrow")은 저장된
+/// 사용자 설정이 계속 동작하도록 그대로 해석한다. 알 수 없는 값은 v0.4 기본값.
+fn shortcut_keys(preset: &str, search_preset: &str, nav_preset: &str) -> Vec<(String, String)> {
     let toggle = match preset {
+        "ctrl_alt_j" => "Ctrl+Alt+KeyJ",
+        "ctrl_alt_g" => "Ctrl+Alt+KeyG",
+        "f8" => "F8",
+        // v0.3 이하 저장값
+        "ctrl_shift_m" => "Ctrl+Shift+KeyM",
         "alt_m" => "Ctrl+Alt+KeyM",
         "shift_space" => "Ctrl+Shift+Space",
         "f9" => "F9",
-        _ => "Ctrl+Shift+KeyM",
+        _ => "Ctrl+Alt+KeyN",
+    };
+    let (prev, next) = match nav_preset {
+        "arrow" => ("Ctrl+Shift+ArrowUp", "Ctrl+Shift+ArrowDown"),
+        _ => ("Ctrl+Alt+BracketLeft", "Ctrl+Alt+BracketRight"),
     };
     let search = match search_preset {
         "ctrl_f" => "Ctrl+KeyF",
@@ -197,8 +208,8 @@ fn shortcut_keys(preset: &str, search_preset: &str) -> Vec<(String, String)> {
     };
     vec![
         ("toggle".to_string(), toggle.to_string()),
-        ("prev".to_string(), "Ctrl+Shift+ArrowUp".to_string()),
-        ("next".to_string(), "Ctrl+Shift+ArrowDown".to_string()),
+        ("prev".to_string(), prev.to_string()),
+        ("next".to_string(), next.to_string()),
         ("search".to_string(), search.to_string()),
     ]
 }
@@ -209,13 +220,18 @@ pub fn register_shortcuts(
     preset: String,
     enabled: bool,
     search_key: Option<String>,
+    nav_keys: Option<String>,
 ) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     if !enabled {
         return Ok(());
     }
-    for (action, key) in shortcut_keys(&preset, search_key.as_deref().unwrap_or("ctrl_shift_f")) {
+    for (action, key) in shortcut_keys(
+        &preset,
+        search_key.as_deref().unwrap_or("ctrl_shift_f"),
+        nav_keys.as_deref().unwrap_or("bracket"),
+    ) {
         let sc = Shortcut::from_str(&key).map_err(|e| format!("{key}: {e}"))?;
         let act = action.clone();
         let res = gs.on_shortcut(sc, move |app, _shortcut, event| {
@@ -243,7 +259,7 @@ mod tests {
     #[test]
     fn shortcut_keys_bind_search_presets() {
         // 기본 Ctrl+Shift+F + 프리셋 매핑 + 알 수 없는 값 폴백.
-        let base = shortcut_keys("ctrl_shift_m", "ctrl_shift_f");
+        let base = shortcut_keys("ctrl_alt_n", "ctrl_shift_f", "bracket");
         assert_eq!(base.len(), 4);
         assert!(base
             .iter()
@@ -255,7 +271,7 @@ mod tests {
             ("nonsense", "Ctrl+Shift+KeyF"),
         ] {
             assert!(
-                shortcut_keys("x", preset)
+                shortcut_keys("x", preset, "bracket")
                     .iter()
                     .any(|(a, k)| a == "search" && k == want),
                 "{preset}"
@@ -264,6 +280,67 @@ mod tests {
         // 네 항목의 키가 서로 겹치지 않아야 한다 (중복 등록 실패 방지).
         let mut seen = std::collections::HashSet::new();
         assert!(base.iter().all(|(_, k)| seen.insert(k.clone())));
+    }
+
+    #[test]
+    fn shortcut_keys_keep_legacy_presets() {
+        // v0.4 기본 세트 + 알 수 없는 값은 기본으로 폴백.
+        let base = shortcut_keys("nonsense", "ctrl_shift_f", "nonsense");
+        assert!(base
+            .iter()
+            .any(|(a, k)| a == "toggle" && k == "Ctrl+Alt+KeyN"));
+        assert!(base
+            .iter()
+            .any(|(a, k)| a == "prev" && k == "Ctrl+Alt+BracketLeft"));
+        assert!(base
+            .iter()
+            .any(|(a, k)| a == "next" && k == "Ctrl+Alt+BracketRight"));
+        // v0.3 이하 저장값은 예전 키 그대로 동작한다.
+        for (preset, want) in [
+            ("ctrl_shift_m", "Ctrl+Shift+KeyM"),
+            ("alt_m", "Ctrl+Alt+KeyM"),
+            ("shift_space", "Ctrl+Shift+Space"),
+            ("f9", "F9"),
+        ] {
+            assert!(
+                shortcut_keys(preset, "ctrl_shift_f", "arrow")
+                    .iter()
+                    .any(|(a, k)| a == "toggle" && k == want),
+                "{preset}"
+            );
+        }
+        let legacy = shortcut_keys("ctrl_shift_m", "ctrl_shift_f", "arrow");
+        assert!(legacy
+            .iter()
+            .any(|(a, k)| a == "prev" && k == "Ctrl+Shift+ArrowUp"));
+        assert!(legacy
+            .iter()
+            .any(|(a, k)| a == "next" && k == "Ctrl+Shift+ArrowDown"));
+        // 모든 열기 프리셋 × 이동 세트 × 검색 프리셋 조합에서 키가 겹치지 않아야 한다.
+        for p in [
+            "ctrl_alt_n",
+            "ctrl_alt_j",
+            "ctrl_alt_g",
+            "f8",
+            "ctrl_shift_m",
+            "alt_m",
+            "shift_space",
+            "f9",
+        ] {
+            for s in ["ctrl_shift_f", "ctrl_f", "alt_f", "f3"] {
+                for n in ["bracket", "arrow"] {
+                    let keys = shortcut_keys(p, s, n);
+                    let mut seen = std::collections::HashSet::new();
+                    assert!(
+                        keys.iter().all(|(_, k)| seen.insert(k.clone())),
+                        "{p}/{s}/{n}"
+                    );
+                    for (_, k) in &keys {
+                        assert!(Shortcut::from_str(k).is_ok(), "{k}");
+                    }
+                }
+            }
+        }
     }
 
     // ---- 리마인더 스케줄러 (phase-03-task-01, TD-07) ----

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod legal;
 mod scheduler;
 mod store_io;
 mod win32;
@@ -119,6 +120,8 @@ fn main() {
             qa_log_path,
             window_ready,
             store_io::save_conflict_copy,
+            legal::read_legal_doc,
+            legal::reveal_legal_doc,
             quit_app
         ])
         .setup(|app| {

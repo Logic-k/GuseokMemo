@@ -1,0 +1,15 @@
+{{#each overview}}
+- {{{name}}} ({{id}}): {{count}}개 크레이트
+{{/each}}
+@@LICENSES@@
+{{#each licenses}}
+================================================================================
+라이선스: {{{name}}} ({{id}})
+사용하는 크레이트:
+{{#each used_by}}
+  - {{crate.name}} {{crate.version}}  소스: https://crates.io/crates/{{crate.name}}/{{crate.version}}{{#if crate.repository}}  ({{crate.repository}}){{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+
+{{/each}}

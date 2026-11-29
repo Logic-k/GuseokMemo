@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { save } from "@tauri-apps/plugin-dialog";
-import { state, initStore, saveStore, indexById, visibleIndexes } from "./store.js";
+import { state, initStore, saveStore, indexById, visibleIndexes, setFlushHook } from "./store.js";
 import {
   setReminder,
   removeReminder,
@@ -13,7 +13,8 @@ import {
   repeatLabel,
   toLocalIso,
 } from "./reminders.js";
-import { hexToRgba, fontCss } from "./themes.js";
+import { hexToRgba, fontCss, FONT_SIZE_MIN, FONT_SIZE_MAX, OPACITY_MIN } from "./themes.js";
+import { indexJumpNumber } from "./shortcuts.js";
 import { insertSnippet } from "./templates.js";
 import { applyDarkMode, bindDarkMode } from "./darkmode.js";
 import { runSelfTest } from "./selftest.js";
@@ -38,6 +39,8 @@ const editor = document.getElementById("editor");
 const editorWrap = document.getElementById("editorWrap");
 const titleInput = document.getElementById("titleInput");
 const modeChip = document.getElementById("modeChip");
+// 표시 모드 칩 문구 — 저장 값은 스키마 호환을 위해 "peek"(자동 접힘)·"ice"(고정) 그대로 둔다.
+const modeLabel = (mode) => (mode === "ice" ? "고정" : "자동");
 const savedEl = document.getElementById("saved");
 const toastEl = document.getElementById("toast");
 const imageGrid = document.getElementById("imageGrid");
@@ -74,13 +77,14 @@ function persist(delay = 400) {
   if (testing) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    saveTimer = 0;
     await saveStore();
     flashSaved();
   }, delay);
 }
 
 function applyStyle(target, touchEditor = true) {
-  card.style.setProperty("--bg", hexToRgba(target.bg, Math.max(0.25, target.opacity / 100)));
+  card.style.setProperty("--bg", hexToRgba(target.bg, Math.max(OPACITY_MIN / 100, target.opacity / 100)));
   card.style.setProperty("--fg", target.fg);
   card.style.setProperty("--accent", target.accent);
   // 포커스된 편집기의 속성/스타일을 바꾸면 IME 조합이 깨진다 — 입력 중엔 에디터는 건드리지 않는다.
@@ -198,7 +202,7 @@ function render(target) {
   idx = target;
   applyStyle(target);
   if (document.activeElement !== titleInput) titleInput.value = target.title || "";
-  modeChip.textContent = target.mode === "ice" ? "얼음" : "빼꼼";
+  modeChip.textContent = modeLabel(target.mode);
   modeChip.dataset.mode = target.mode || "peek";
   if (switched || !editor.matches(":focus")) renderContent(target);
   renderImages(target);
@@ -233,12 +237,23 @@ function scheduleContentSave(delay = 350) {
   if (testing) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    saveTimer = 0;
     if (!idx) return;
     idx.content = editor.innerHTML;
     await saveStore({ immediate: true });
     flashSaved();
   }, delay);
 }
+
+// B-6 — 업데이트 설치 전 플러시: 본문 디바운스가 걸려 있으면 그 편집을 state에 넣고
+// store.js가 즉시 저장하게 한다.
+setFlushHook(() => {
+  if (!saveTimer) return false;
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (idx) idx.content = editor.innerHTML;
+  return true;
+});
 
 function currentBlock() {
   const sel = window.getSelection();
@@ -506,7 +521,7 @@ document.getElementById("btnCheck").addEventListener("click", () => {
 
 function changeFont(delta) {
   if (!idx) return;
-  idx.fontSize = Math.max(10, Math.min(40, (idx.fontSize || 18) + delta));
+  idx.fontSize = Math.max(FONT_SIZE_MIN, Math.min(FONT_SIZE_MAX, (idx.fontSize || 18) + delta));
   editor.style.fontSize = idx.fontSize + "px";
   fontVal.textContent = idx.fontSize;
   saveStore();
@@ -737,7 +752,7 @@ function pickImage() {
 document.getElementById("btnImage").addEventListener("click", pickImage);
 
 // 검색 창 열기 (D-1 진입점 ②) — 전역 검색은 별도 search 창. 포커스가 넘어가면
-// 패널은 빼꼼 모드 규칙대로 자연스럽게 접힌다.
+// 패널은 자동 접힘 모드 규칙대로 자연스럽게 접힌다.
 document.getElementById("btnSearch").addEventListener("click", () => {
   invoke("show_search").catch(() => {});
 });
@@ -810,10 +825,10 @@ titleInput.addEventListener("keydown", (e) => {
 modeChip.addEventListener("click", () => {
   if (!idx) return;
   idx.mode = idx.mode === "ice" ? "peek" : "ice";
-  modeChip.textContent = idx.mode === "ice" ? "얼음" : "빼꼼";
+  modeChip.textContent = modeLabel(idx.mode);
   modeChip.dataset.mode = idx.mode;
   saveStore();
-  toast(idx.mode === "ice" ? "얼음 모드 · 화면에 고정" : "빼꼼 모드 · 자동으로 접힘");
+  toast(idx.mode === "ice" ? "고정 · 자동으로 접히지 않음" : "자동 접힘 · 마우스가 떠나면 접힘");
 });
 
 document.getElementById("openSettings").addEventListener("click", () => invoke("open_settings"));
@@ -905,8 +920,8 @@ window.addEventListener("focus", () => {
 });
 
 document.addEventListener("keydown", async (e) => {
-  if ((e.ctrlKey || e.metaKey) && /^[0-9]$/.test(e.key)) {
-    const n = e.key === "0" ? 10 : Number(e.key);
+  const n = indexJumpNumber(e, state.common.navKeys);
+  if (n) {
     // R-07 — 번호는 스트립 표시 순서 기준 n번째 visible 인덱스 (숨긴 인덱스 건너뜀).
     const target = visibleIndexes()[n - 1];
     if (target) {
@@ -959,7 +974,7 @@ async function boot() {
     }
     applyStyle(idx, switched || !wasFocused);
     if (document.activeElement !== titleInput) titleInput.value = idx.title || "";
-    modeChip.textContent = idx.mode === "ice" ? "얼음" : "빼꼼";
+    modeChip.textContent = modeLabel(idx.mode);
     modeChip.dataset.mode = idx.mode || "peek";
     syncRemBadge();
     if (!remPop.classList.contains("hidden")) renderRemList();
