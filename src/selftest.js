@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow, getAllWindows } from "@tauri-apps/api/window";
-import { state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
+import { saveStore, state, migrate, defaultIndex, activeIndex, visibleIndexes, setIndexHidden, isStoreConflict, conflictingIndexes, MAX_INDEXES } from "./store.js";
 import { setReminder, removeReminder, setReminderEnabled, reminderStatus, toastEnqueue, TOAST_MAX } from "./reminders.js";
 import { getLayout, panelRect } from "./layout.js";
 import { extractText, search } from "./search.js";
 import { applyTemplate, insertSnippet, snippetValues } from "./templates.js";
 import { applyDarkMode, resolveDark } from "./darkmode.js";
+import { ratioValue, ratioOptions, THEMES } from "./themes.js";
+import { shortcutArgs, indexJumpNumber } from "./shortcuts.js";
+import { businessRows, LEGAL_DOCS } from "./about.js";
 
 function caretToEnd(el) {
   const r = document.createRange();
@@ -155,6 +158,61 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     chip.click();
     await save();
     check("mode-peek", idx.mode === "peek" && chip.textContent === "자동", String(idx.mode) + "/" + chip.textContent);
+
+    // B-3 — 고유 프리셋 + 이전 저장값 유지(비율·단축키 세트).
+    check(
+      "preset-legacy-ratio",
+      Math.abs(ratioValue("3:4") - 0.75) < 1e-9 && Math.abs(ratioValue("4:5") - 0.8) < 1e-9 &&
+        ratioOptions("16:9").some((o) => o.id === "16:9") && !ratioOptions("4:5").some((o) => o.id === "16:9"),
+      String(ratioValue("3:4"))
+    );
+    check("preset-themes", THEMES.length === 6 && THEMES[0].name === "종이", THEMES.map((t) => t.name).join(","));
+    const legacyCommon = migrate({ version: 2, common: { openKey: "ctrl_shift_m" }, indexes: [{ id: "a1" }] }).common;
+    const freshCommon = migrate({ version: 2, common: { openKey: "ctrl_alt_g", navKeys: "bracket" }, indexes: [{ id: "a1" }] }).common;
+    check(
+      "preset-legacy-keys",
+      legacyCommon.navKeys === "arrow" && shortcutArgs(legacyCommon).preset === "ctrl_shift_m" && freshCommon.navKeys === "bracket" &&
+        indexJumpNumber({ key: "3", ctrlKey: true, altKey: false }, "arrow") === 3 &&
+        indexJumpNumber({ key: "3", ctrlKey: true, altKey: false }, "bracket") === 0 &&
+        indexJumpNumber({ key: "0", code: "Digit0", ctrlKey: true, altKey: true }, "bracket") === 10,
+      JSON.stringify({ l: legacyCommon.navKeys, f: freshCommon.navKeys })
+    );
+
+    // B-6 — 업데이트 설치 전 플러시: 디바운스 대기 중인 저장이 즉시 디스크에 반영되고 panel이 응답한다.
+    {
+      const { flushAllWindows, updatePromptText } = await import("./updates.js");
+      const marker = "flush-" + Date.now().toString(36);
+      const prevContent = idx.content;
+      idx.content = "<p>" + marker + "</p>";
+      saveStore(); // 260ms 디바운스 대기 상태로 둔다
+      const acks = await flushAllWindows(3000);
+      const flushedRaw = await invoke("load_store");
+      const mine = acks.find((a) => a.win === getCurrentWindow().label);
+      check("update-flush", flushedRaw.includes(marker) && !!mine && mine.dirty === true, JSON.stringify(acks));
+      idx.content = prevContent;
+      await save();
+      const txt = updatePromptText({ version: "9.9.9", currentVersion: "0.4.0", body: "검색 개선" });
+      check("update-prompt", txt.includes("v9.9.9") && txt.includes("검색 개선") && txt.includes("저장한 뒤"), txt.slice(0, 40));
+    }
+
+    // B-11 — 정보 탭 데이터: 사업자 정보 행과 번들 문서 4종을 실제로 읽을 수 있어야 한다.
+    {
+      const rows = businessRows();
+      const docs = [];
+      for (const d of LEGAL_DOCS) {
+        try {
+          const text = await invoke("read_legal_doc", { name: d.id });
+          if (text.length > 200) docs.push(d.id);
+        } catch {}
+      }
+      let rejected = false;
+      try {
+        await invoke("read_legal_doc", { name: "../store.json" });
+      } catch {
+        rejected = true;
+      }
+      check("about-legal-docs", rows.length >= 6 && docs.length === LEGAL_DOCS.length && rejected, docs.join(",") + " biz=" + rows.length);
+    }
 
     const win = getCurrentWindow();
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

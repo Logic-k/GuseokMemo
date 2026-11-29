@@ -523,15 +523,21 @@ async function boot() {
     .then(() => invoke("qa_log", { msg: "PASS shortcuts :: " + scArgs.preset + " nav=" + scArgs.navKeys }))
     .catch((e) => invoke("qa_log", { msg: "FAIL shortcuts :: " + String(e) }));
 
-  // 자동 업데이트 — 시작 5초 뒤 GitHub Release 확인, 새 버전이 있으면 설치 후 재시작
+  // 업데이트 확인 — 시작 5초 뒤 공개 릴리스 저장소 확인. 새 버전이 있으면 변경 내용을 보여 주고
+  // 설치 여부를 묻는다(B-6: 동의 없이 설치하지 않음). "다음에"면 다음 실행 때 다시 묻는다.
   if (!import.meta.env.DEV) {
     setTimeout(async () => {
       try {
-        const { checkForUpdate, installUpdate } = await import("./updates.js");
+        const { checkForUpdate, askToInstall, installUpdate } = await import("./updates.js");
         const u = await checkForUpdate();
         if (u) {
-          invoke("qa_log", { msg: "update found v" + u.version + " — installing" }).catch(() => {});
-          await installUpdate(u);
+          invoke("qa_log", { msg: "update found v" + u.version + " — asking" }).catch(() => {});
+          if (await askToInstall(u)) {
+            invoke("qa_log", { msg: "update v" + u.version + " — user chose install" }).catch(() => {});
+            await installUpdate(u);
+          } else {
+            invoke("qa_log", { msg: "update v" + u.version + " — user chose later" }).catch(() => {});
+          }
         }
       } catch (e) {
         invoke("qa_log", { msg: "update check failed :: " + String(e) }).catch(() => {});

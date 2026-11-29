@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { save } from "@tauri-apps/plugin-dialog";
-import { state, initStore, saveStore, indexById, visibleIndexes } from "./store.js";
+import { state, initStore, saveStore, indexById, visibleIndexes, setFlushHook } from "./store.js";
 import {
   setReminder,
   removeReminder,
@@ -77,6 +77,7 @@ function persist(delay = 400) {
   if (testing) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    saveTimer = 0;
     await saveStore();
     flashSaved();
   }, delay);
@@ -236,12 +237,23 @@ function scheduleContentSave(delay = 350) {
   if (testing) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    saveTimer = 0;
     if (!idx) return;
     idx.content = editor.innerHTML;
     await saveStore({ immediate: true });
     flashSaved();
   }, delay);
 }
+
+// B-6 — 업데이트 설치 전 플러시: 본문 디바운스가 걸려 있으면 그 편집을 state에 넣고
+// store.js가 즉시 저장하게 한다.
+setFlushHook(() => {
+  if (!saveTimer) return false;
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (idx) idx.content = editor.innerHTML;
+  return true;
+});
 
 function currentBlock() {
   const sel = window.getSelection();

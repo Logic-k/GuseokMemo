@@ -123,6 +123,9 @@ export let state = defaultState();
 
 let saveTimer = null;
 let externalHandler = null;
+// B-6 — 업데이트 설치 직전 플러시: 창마다 자기만 아는 대기 편집(예: panel의 본문 디바운스)을
+// state에 반영하는 훅. 반영할 것이 있었으면 true를 돌려준다.
+let flushHook = null;
 const WIN_LABEL = getCurrentWindow().label;
 
 // OQ-03 — 디스크와 동기화된 마지막 state 직렬화. 외부 변경(src:"external") 도착
@@ -221,6 +224,16 @@ export async function initStore(onExternal) {
   } catch (err) {
     console.warn("store load failed", err);
   }
+  // B-6 — 업데이트 설치 전 "모든 창 즉시 저장" 요청. 대기 중인 편집이 있으면 바로 저장하고
+  // 결과를 알린다(updates.js flushAllWindows가 응답을 모은다).
+  await listen("guseok://flush-request", async (event) => {
+    const id = event.payload && event.payload.id;
+    let dirty = false;
+    try {
+      dirty = await flushPendingSave();
+    } catch {}
+    emit("guseok://flush-ack", { id, win: WIN_LABEL, dirty }).catch(() => {});
+  });
   await listen("guseok://store", (event) => {
     try {
       const payload = JSON.parse(event.payload);
@@ -291,6 +304,26 @@ export function saveStore({ immediate = false } = {}) {
       run().then(resolve, resolve);
     }, 260);
   });
+}
+
+export function setFlushHook(fn) {
+  flushHook = typeof fn === "function" ? fn : null;
+}
+
+// 대기 중인 저장(디바운스)과 창별 미반영 편집을 즉시 디스크에 쓴다. 대기한 것이 없으면
+// 아무것도 쓰지 않는다 — 오래된 사본으로 다른 창의 최신 저장을 덮지 않기 위해서다.
+export async function flushPendingSave() {
+  let dirty = false;
+  try {
+    dirty = flushHook ? flushHook() === true : false;
+  } catch {}
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    dirty = true;
+  }
+  if (dirty) await saveStore({ immediate: true });
+  return dirty;
 }
 
 window.addEventListener("pagehide", () => {

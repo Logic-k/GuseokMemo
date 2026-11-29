@@ -20,6 +20,7 @@ import {
   toLocalIso,
 } from "./reminders.js";
 import { DARK_MODES, applyDarkMode, bindDarkMode } from "./darkmode.js";
+import { renderAbout } from "./about.js";
 
 const win = getCurrentWindow();
 const tabsEl = document.getElementById("tabs");
@@ -217,6 +218,18 @@ function renderTabs() {
     render();
   };
   tabsEl.appendChild(stTab);
+
+  // B-11 — 정보 탭: 버전·사업자 정보·약관·제3자 고지. 탭열 맨 끝 고정.
+  const aboutTab = el("button", "tab" + (tab === "about" ? " on" : ""), "");
+  aboutTab.id = "aboutTab";
+  aboutTab.innerHTML =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.2M12 7.8v.1"/></svg>' +
+    "<span>정보</span>";
+  aboutTab.onclick = () => {
+    tab = "about";
+    render();
+  };
+  tabsEl.appendChild(aboutTab);
 }
 
 /* ---------------- common ---------------- */
@@ -380,14 +393,19 @@ function renderCommon() {
     updBtn.disabled = true;
     updStatus.textContent = "확인 중…";
     try {
-      const { checkForUpdate, installUpdate } = await import("./updates.js");
+      const { checkForUpdate, askToInstall, installUpdate } = await import("./updates.js");
       const u = await checkForUpdate();
       if (!u) {
         updStatus.textContent = "최신 버전입니다";
       } else {
-        updStatus.textContent = "v" + u.version + " 설치 중…";
-        await installUpdate(u, () => {});
-        updStatus.textContent = "재시작합니다";
+        updStatus.textContent = "v" + u.version + " 있음";
+        if (await askToInstall(u)) {
+          updStatus.textContent = "v" + u.version + " 내려받는 중…";
+          await installUpdate(u, () => {});
+          updStatus.textContent = "재시작합니다";
+        } else {
+          updStatus.textContent = "v" + u.version + " · 다음에 설치";
+        }
       }
     } catch (err) {
       updStatus.textContent = "확인 실패: " + String(err).slice(0, 40);
@@ -395,7 +413,7 @@ function renderCommon() {
     updBtn.disabled = false;
   };
   updWrap.append(updBtn, updStatus);
-  bodyEl.appendChild(row("업데이트", "GitHub에서 새 버전을 확인하고 자동으로 설치합니다.", updWrap));
+  bodyEl.appendChild(row("업데이트", "새 버전이 있으면 변경 내용을 보여 주고, 설치할지 묻습니다.", updWrap));
 }
 
 /* ---------------- index ---------------- */
@@ -946,6 +964,7 @@ function render() {
   if (tab === "reminders") renderReminders();
   else if (tab === "templates") renderTemplates();
   else if (tab === "storage") renderStorage();
+  else if (tab === "about") renderAbout(bodyEl, { el, row, version: appVersion });
   else if (idx) renderIndex(idx);
   else renderCommon();
 }
@@ -988,6 +1007,7 @@ async function boot() {
     else if (t === "reminders") tab = "reminders";
     else if (t === "templates") tab = "templates";
     else if (t === "storage") tab = "storage";
+    else if (t === "about") tab = "about";
     renderUnlessBusy();
   });
   try {
@@ -999,6 +1019,7 @@ async function boot() {
   else if (forcedTab === "reminders") tab = "reminders";
   else if (forcedTab === "templates") tab = "templates";
   else if (forcedTab === "storage") tab = "storage";
+  else if (forcedTab === "about") tab = "about";
   render();
 
   document.getElementById("closeBtn").onclick = () => win.close();

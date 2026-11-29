@@ -286,9 +286,15 @@ mod tests {
     fn shortcut_keys_keep_legacy_presets() {
         // v0.4 기본 세트 + 알 수 없는 값은 기본으로 폴백.
         let base = shortcut_keys("nonsense", "ctrl_shift_f", "nonsense");
-        assert!(base.iter().any(|(a, k)| a == "toggle" && k == "Ctrl+Alt+KeyG"));
-        assert!(base.iter().any(|(a, k)| a == "prev" && k == "Ctrl+Alt+BracketLeft"));
-        assert!(base.iter().any(|(a, k)| a == "next" && k == "Ctrl+Alt+BracketRight"));
+        assert!(base
+            .iter()
+            .any(|(a, k)| a == "toggle" && k == "Ctrl+Alt+KeyG"));
+        assert!(base
+            .iter()
+            .any(|(a, k)| a == "prev" && k == "Ctrl+Alt+BracketLeft"));
+        assert!(base
+            .iter()
+            .any(|(a, k)| a == "next" && k == "Ctrl+Alt+BracketRight"));
         // v0.3 이하 저장값은 예전 키 그대로 동작한다.
         for (preset, want) in [
             ("ctrl_shift_m", "Ctrl+Shift+KeyM"),
@@ -304,15 +310,31 @@ mod tests {
             );
         }
         let legacy = shortcut_keys("ctrl_shift_m", "ctrl_shift_f", "arrow");
-        assert!(legacy.iter().any(|(a, k)| a == "prev" && k == "Ctrl+Shift+ArrowUp"));
-        assert!(legacy.iter().any(|(a, k)| a == "next" && k == "Ctrl+Shift+ArrowDown"));
+        assert!(legacy
+            .iter()
+            .any(|(a, k)| a == "prev" && k == "Ctrl+Shift+ArrowUp"));
+        assert!(legacy
+            .iter()
+            .any(|(a, k)| a == "next" && k == "Ctrl+Shift+ArrowDown"));
         // 모든 열기 프리셋 × 이동 세트 × 검색 프리셋 조합에서 키가 겹치지 않아야 한다.
-        for p in ["ctrl_alt_g", "ctrl_alt_space", "ctrl_alt_n", "f8", "ctrl_shift_m", "alt_m", "shift_space", "f9"] {
+        for p in [
+            "ctrl_alt_g",
+            "ctrl_alt_space",
+            "ctrl_alt_n",
+            "f8",
+            "ctrl_shift_m",
+            "alt_m",
+            "shift_space",
+            "f9",
+        ] {
             for s in ["ctrl_shift_f", "ctrl_f", "alt_f", "f3"] {
                 for n in ["bracket", "arrow"] {
                     let keys = shortcut_keys(p, s, n);
                     let mut seen = std::collections::HashSet::new();
-                    assert!(keys.iter().all(|(_, k)| seen.insert(k.clone())), "{p}/{s}/{n}");
+                    assert!(
+                        keys.iter().all(|(_, k)| seen.insert(k.clone())),
+                        "{p}/{s}/{n}"
+                    );
                     for (_, k) in &keys {
                         assert!(Shortcut::from_str(k).is_ok(), "{k}");
                     }

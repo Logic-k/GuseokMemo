@@ -17,16 +17,33 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "구석메모",
+    "copyright": "© 2026 구석메모. All rights reserved.",
+    "category": "Productivity",
+    "shortDescription": "화면 구석의 인덱스 메모",
+    "longDescription": "화면 가장자리 인덱스 손잡이로 여는 로컬 전용 Windows 메모 앱 — 전체 검색, 리마인더, 폴더 동기화, 충돌본 보관, 템플릿·스니펫.",
+    "licenseFile": "../docs/legal/EULA.md",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/256x256.png",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../docs/legal/EULA.md": "legal/EULA.md",
+      "../docs/legal/PRIVACY.md": "legal/PRIVACY.md",
+      "../docs/legal/REFUND.md": "legal/REFUND.md",
+      "../THIRD-PARTY-NOTICES.txt": "legal/THIRD-PARTY-NOTICES.txt"
+    },
     "windows": {
       "nsis": {
-        "languages": ["Korean", "English"],
+        "languages": [
+          "Korean",
+          "English"
+        ],
         "installMode": "currentUser"
       }
     },
@@ -35,10 +52,13 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY0Mzc1NUExMUE5NzNERDMKUldUVFBaY2FvVlUzOUZSL3RKWEJNNUdkcS8yZXBqcEtKaW92L1ZjYXNZU0FQQXo3a0ZxZ0RxVXcK",
-      "endpoints": ["https://github.com/Logic-k/GuseokMemo/releases/latest/download/latest.json"],
-      "windows": { "installMode": "passive" },
+      "endpoints": [
+        "https://github.com/Logic-k/GuseokMemo-releases/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
       "allowDowngrades": true
     }
   }
 }
-
