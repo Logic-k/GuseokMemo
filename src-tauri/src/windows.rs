@@ -186,15 +186,15 @@ pub fn place_handles(
 /// 사용자 설정이 계속 동작하도록 그대로 해석한다. 알 수 없는 값은 v0.4 기본값.
 fn shortcut_keys(preset: &str, search_preset: &str, nav_preset: &str) -> Vec<(String, String)> {
     let toggle = match preset {
-        "ctrl_alt_space" => "Ctrl+Alt+Space",
-        "ctrl_alt_n" => "Ctrl+Alt+KeyN",
+        "ctrl_alt_j" => "Ctrl+Alt+KeyJ",
+        "ctrl_alt_g" => "Ctrl+Alt+KeyG",
         "f8" => "F8",
         // v0.3 이하 저장값
         "ctrl_shift_m" => "Ctrl+Shift+KeyM",
         "alt_m" => "Ctrl+Alt+KeyM",
         "shift_space" => "Ctrl+Shift+Space",
         "f9" => "F9",
-        _ => "Ctrl+Alt+KeyG",
+        _ => "Ctrl+Alt+KeyN",
     };
     let (prev, next) = match nav_preset {
         "arrow" => ("Ctrl+Shift+ArrowUp", "Ctrl+Shift+ArrowDown"),
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn shortcut_keys_bind_search_presets() {
         // 기본 Ctrl+Shift+F + 프리셋 매핑 + 알 수 없는 값 폴백.
-        let base = shortcut_keys("ctrl_alt_g", "ctrl_shift_f", "bracket");
+        let base = shortcut_keys("ctrl_alt_n", "ctrl_shift_f", "bracket");
         assert_eq!(base.len(), 4);
         assert!(base
             .iter()
@@ -288,7 +288,7 @@ mod tests {
         let base = shortcut_keys("nonsense", "ctrl_shift_f", "nonsense");
         assert!(base
             .iter()
-            .any(|(a, k)| a == "toggle" && k == "Ctrl+Alt+KeyG"));
+            .any(|(a, k)| a == "toggle" && k == "Ctrl+Alt+KeyN"));
         assert!(base
             .iter()
             .any(|(a, k)| a == "prev" && k == "Ctrl+Alt+BracketLeft"));
@@ -318,9 +318,9 @@ mod tests {
             .any(|(a, k)| a == "next" && k == "Ctrl+Shift+ArrowDown"));
         // 모든 열기 프리셋 × 이동 세트 × 검색 프리셋 조합에서 키가 겹치지 않아야 한다.
         for p in [
-            "ctrl_alt_g",
-            "ctrl_alt_space",
             "ctrl_alt_n",
+            "ctrl_alt_j",
+            "ctrl_alt_g",
             "f8",
             "ctrl_shift_m",
             "alt_m",

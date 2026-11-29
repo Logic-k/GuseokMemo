@@ -1,15 +1,15 @@
 // 단축키 프리셋 — 설정 화면·handles·panel 공용. 값(id)은 store.common에 저장되고
 // Rust windows.rs shortcut_keys()가 실제 키 조합으로 바꾼다(두 목록은 함께 고친다).
 
-export const DEFAULT_OPEN_KEY = "ctrl_alt_g";
+export const DEFAULT_OPEN_KEY = "ctrl_alt_n";
 export const DEFAULT_SEARCH_KEY = "ctrl_shift_f";
 export const DEFAULT_NAV_KEYS = "bracket";
 
 // 열기/닫기 전역 단축키 (v0.4 세트).
 export const OPEN_KEYS = [
-  { id: "ctrl_alt_g", label: "Ctrl + Alt + G" },
-  { id: "ctrl_alt_space", label: "Ctrl + Alt + Space" },
   { id: "ctrl_alt_n", label: "Ctrl + Alt + N" },
+  { id: "ctrl_alt_j", label: "Ctrl + Alt + J" },
+  { id: "ctrl_alt_g", label: "Ctrl + Alt + G" },
   { id: "f8", label: "F8" },
 ];
 

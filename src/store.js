@@ -71,7 +71,7 @@ const STARTERS = [
     title: "아이디어",
     theme: 3,
     content:
-      "<p>떠오른 생각을 바로 적어 두세요.</p><p><strong>Ctrl+Alt+G</strong> 로 언제든 열 수 있습니다.</p>",
+      "<p>떠오른 생각을 바로 적어 두세요.</p><p><strong>Ctrl+Alt+N</strong> 로 언제든 열 수 있습니다.</p>",
   },
 ];
 
@@ -86,7 +86,7 @@ export const defaultState = () => {
       monitor: "auto",
       side: "right",
       mode: "mouse",
-      openKey: "ctrl_alt_g",
+      openKey: "ctrl_alt_n",
       // 인덱스 이동 단축키 세트 — "bracket": Ctrl+Alt+[ / ] · Ctrl+Alt+1~0 (v0.4 기본),
       // "arrow": Ctrl+Shift+↑ / ↓ · Ctrl+1~0 (v0.3 이하). 기존 store는 migrate가 "arrow"로 둔다.
       navKeys: "bracket",

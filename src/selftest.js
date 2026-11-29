@@ -168,7 +168,7 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
     );
     check("preset-themes", THEMES.length === 6 && THEMES[0].name === "종이", THEMES.map((t) => t.name).join(","));
     const legacyCommon = migrate({ version: 2, common: { openKey: "ctrl_shift_m" }, indexes: [{ id: "a1" }] }).common;
-    const freshCommon = migrate({ version: 2, common: { openKey: "ctrl_alt_g", navKeys: "bracket" }, indexes: [{ id: "a1" }] }).common;
+    const freshCommon = migrate({ version: 2, common: { openKey: "ctrl_alt_n", navKeys: "bracket" }, indexes: [{ id: "a1" }] }).common;
     check(
       "preset-legacy-keys",
       legacyCommon.navKeys === "arrow" && shortcutArgs(legacyCommon).preset === "ctrl_shift_m" && freshCommon.navKeys === "bracket" &&
@@ -371,7 +371,10 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
       mvKeep.futureField?.nested === 1 &&
         mvKeep.indexes[0].content === V1_STORE.indexes[0].content &&
         mvKeep.indexes[1].images.length === 1 &&
-        mvKeep.common.lastIndexId === V1_STORE.common.lastIndexId
+        mvKeep.common.lastIndexId === V1_STORE.common.lastIndexId &&
+        // v0.3 이하 store(common 있음, navKeys 없음)는 쓰던 열기 키·이동 단축키 세트를 유지한다.
+        mvKeep.common.openKey === "ctrl_shift_m" &&
+        mvKeep.common.navKeys === "arrow"
     );
     // 구버전 백업(필드 일부 누락·형식 오류) — settings 복원 경로(migrate→Object.assign)와 동일하게 정규화
     const oldBackup = {
@@ -403,8 +406,9 @@ export async function runSelfTest({ editor, idx, htmlToMarkdown, save }) {
         restored.indexes[4].reminders[0].repeat === "none" &&
         restored.indexes[4].reminders[0].enabled === true &&
         restored.common.darkMode === "system" &&
-        restored.common.openKey === "ctrl_shift_m" &&
-        restored.common.navKeys === "arrow", // v0.3 이하 store는 쓰던 이동 단축키를 유지
+        // common 이 없는 백업은 현재 기본값으로 채워진다(v0.4 단축키 세트).
+        restored.common.openKey === "ctrl_alt_n" &&
+        restored.common.navKeys === "bracket",
       `ids=${restored.indexes.map((i) => i.id).join(",")}`
     );
 
