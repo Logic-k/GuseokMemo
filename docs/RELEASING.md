@@ -28,7 +28,7 @@
 - Microsoft **Azure Artifact Signing**(구 Trusted Signing)은 개인 신원 검증이 미국·캐나다에만 열려 있어 한국 개인 사업자는 현재 쓸 수 없는 것으로 확인됐다.
 - 그래서 **OV 코드 서명 인증서**를 산다. 2023년 6월부터 OV 인증서의 개인 키는 하드웨어(HSM·토큰)에만 둘 수 있으므로, CI 에서 쓰려면
   **클라우드 HSM 형**(예: DigiCert KeyLocker, SSL.com eSigner, Sectigo·GlobalSign 의 클라우드 서명)을 고른다.
-- 인증서의 게시자 이름은 사업자등록 상호와 같아야 하며, `tauri.conf.json` `bundle.publisher` 와 winget `Publisher` 도 그 이름으로 맞춘다.
+- 인증서의 게시자 이름은 사업자등록 상호와 같아야 하며, winget `Publisher` 도 그 이름으로 맞춘다(`bundle.publisher` 는 7절 이유로 그대로 둔다).
 
 release.yml 은 서명 시크릿이 있으면 `bundle.windows.signCommand` 로 `scripts/sign-windows.ps1` 을 연결한다.
 Tauri 가 앱 실행 파일, 설치 파일, 제거 프로그램을 하나씩 이 스크립트로 서명하고, 업데이트용 minisign 서명은 Authenticode 서명이 끝난 설치 파일로 만든다.
@@ -74,3 +74,12 @@ npm ci
 npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'   # 업데이트 서명 키 없이
 # → src-tauri/target/release/bundle/nsis/GuseokMemo_<버전>_x64-setup.exe (EULA 동의 화면 포함)
 ```
+
+## 7. 설치 프로그램 메타데이터 주의
+
+- `bundle.publisher` 는 **`guseok` 으로 고정**한다. NSIS 설치 프로그램은 이 값으로 `HKCU\Software\<publisher>\GuseokMemo` 에서
+  기존 설치 폴더를 찾아 이전 버전의 제거 프로그램에 넘긴다. v0.3.x 는 `guseok`(identifier 의 두 번째 마디)으로 설치됐으므로,
+  값을 바꾸면 업데이트 때 기존 설치 폴더를 찾지 못한다. "앱 및 기능"에 보이는 게시자 이름을 바꾸려면 레지스트리 이전 절차를 먼저 만든다.
+- SmartScreen·서명 정보에 보이는 게시자는 이 값이 아니라 **코드 서명 인증서의 이름**이다.
+- `identifier`(`com.guseok.memo`)와 `productName`(`GuseokMemo`)도 데이터 폴더·설치 폴더·제거 정보 키에 쓰이므로 바꾸지 않는다.
+- 설치 화면의 EULA 동의 페이지는 `bundle.licenseFile`(`docs/legal/EULA.md`), 설치 폴더의 `legal\` 에는 EULA·개인정보 처리방침·환불 정책·제3자 고지가 들어간다.
