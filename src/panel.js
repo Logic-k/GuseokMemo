@@ -74,8 +74,8 @@ function persist(delay = 400) {
   if (testing) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    await saveStore();
-    flashSaved();
+    // T-7 — 실패(디스크·권한·손상 차단)면 "저장됨"을 띄우지 않는다(경고는 store.js가 낸다).
+    if (await saveStore()) flashSaved();
   }, delay);
 }
 
@@ -235,8 +235,7 @@ function scheduleContentSave(delay = 350) {
   saveTimer = setTimeout(async () => {
     if (!idx) return;
     idx.content = editor.innerHTML;
-    await saveStore({ immediate: true });
-    flashSaved();
+    if (await saveStore({ immediate: true })) flashSaved();
   }, delay);
 }
 
@@ -759,8 +758,7 @@ fileInput.addEventListener("change", async () => {
     }
   }
   renderImages(idx);
-  await saveStore({ immediate: true });
-  flashSaved();
+  if (await saveStore({ immediate: true })) flashSaved();
 });
 
 imgBar.querySelectorAll("[data-ratio]").forEach((b) => {
@@ -934,12 +932,12 @@ document.addEventListener("keydown", async (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     if (idx) idx.content = editor.innerHTML;
-    saveStore({ immediate: true }).then(() => flashSaved());
+    saveStore({ immediate: true }).then((ok) => ok && flashSaved());
   }
 });
 
 async function boot() {
-  await initStore(async (next) => {
+  await initStore(async (next, meta) => {
     // R-08 — 다크모드는 html.dark 토글 하나로 끝낸다. applyStyle과 달리 에디터를
     // 건드리지 않으므로 IME 조합 중에도 호출 가능 (NFR-02). 카드 --bg/--fg는 인라인
     // 인덱스 테마라 다크모드가 덮지 않는다.
@@ -947,24 +945,29 @@ async function boot() {
     panelEl.dataset.side = next.common.side || "right";
     const current = next.indexes.find((i) => i.id === idx?.id) || visibleIndexes(next)[0] || next.indexes[0];
     if (!current) return;
+    // 스냅샷·백업 복원(src "restore")은 사용자가 고른 시점이 이긴다 — 이 창의 대기 저장을
+    // 버리고, 화면 값을 상태로 되심지 않고 복원본으로 다시 그린다(조합 중이면 DOM은 그대로).
+    const restoring = !!meta && meta.src === "restore";
+    if (restoring) clearTimeout(saveTimer);
+    const redraw = restoring && !composing;
     const wasFocused = editor.matches(":focus");
     const pinned = idx;
     idx = current;
     const switched = !pinned || pinned.id !== current.id;
     // 같은 인덱스를 편집 중이면 외부 stale 내용 대신 화면의 실제 DOM을 상태에 되심는다 —
     // 그래야 대기 중인 저장이 방금 친 텍스트를 지우지 않는다.
-    if (!switched) {
+    if (!switched && !restoring) {
       if (wasFocused) idx.content = editor.innerHTML;
       if (document.activeElement === titleInput) idx.title = titleInput.value;
     }
-    applyStyle(idx, switched || !wasFocused);
-    if (document.activeElement !== titleInput) titleInput.value = idx.title || "";
+    applyStyle(idx, switched || !wasFocused || redraw);
+    if (document.activeElement !== titleInput || redraw) titleInput.value = idx.title || "";
     modeChip.textContent = idx.mode === "ice" ? "얼음" : "빼꼼";
     modeChip.dataset.mode = idx.mode || "peek";
     syncRemBadge();
     if (!remPop.classList.contains("hidden")) renderRemList();
-    if (switched || (!wasFocused && pinned.content !== current.content)) renderContent(idx);
-    if (switched || !wasFocused) renderImages(idx);
+    if (switched || redraw || (!wasFocused && pinned.content !== current.content)) renderContent(idx);
+    if (switched || redraw || !wasFocused) renderImages(idx);
     const nextGeomKey = geomKey();
     if (opened && (switched || !wasFocused) && lastGeomKey && nextGeomKey !== lastGeomKey) {
       const lay = await getLayout(state);

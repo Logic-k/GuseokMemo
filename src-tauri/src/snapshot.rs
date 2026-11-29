@@ -22,10 +22,7 @@ use tauri::AppHandle;
 use crate::diag;
 use crate::retention;
 use crate::scheduler::{format_local_iso, now_local_secs};
-use crate::store_io::{
-    is_valid_store, rename_with_retry, store_path, write_store, write_synced,
-    RENAME_RETRY_DELAYS_MS,
-};
+use crate::store_io::{is_valid_store, refresh_health, store_path, write_file_atomic, write_store};
 
 const SNAPSHOT_DIR: &str = "snapshots";
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -141,23 +138,6 @@ fn pick_snapshot_path(dir: &Path, stamp: &str) -> PathBuf {
         .unwrap_or_else(|| dir.join(snapshot_file_name(stamp, 1000)))
 }
 
-/// tmp(fsync) → rename(재시도) — 절반 쓰인 스냅샷이 목록에 보이지 않게 한다.
-/// tmp 이름(.tmp)은 스냅샷 패턴 밖이라 목록·보존 정리에 잡히지 않는다.
-fn write_file_atomic(dst: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = dst.with_extension("tmp");
-    write_synced(&tmp, bytes).map_err(|e| format!("스냅샷 쓰기 실패: {e}"))?;
-    rename_with_retry(
-        &RENAME_RETRY_DELAYS_MS,
-        || fs::rename(&tmp, dst),
-        std::thread::sleep,
-    )
-    .map(|_| ())
-    .map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("스냅샷 쓰기 실패: {e}")
-    })
-}
-
 /// 최신 keep개만 남기고 오래된 패턴 일치 파일을 지운다. protect는 이번만 제외한다 —
 /// 복원 중인 가장 오래된 스냅샷이 복원 직전 스냅샷 때문에 밀려나지 않게.
 fn prune_snapshots(dir: &Path, keep: usize, protect: Option<&Path>) -> usize {
@@ -205,7 +185,8 @@ fn take_snapshot_in(
         }
     }
     let dst = pick_snapshot_path(&dir, stamp);
-    write_file_atomic(&dst, &bytes)?;
+    // tmp(fsync) → rename — 절반 쓰인 스냅샷이 목록에 보이지 않게. tmp(.tmp)는 패턴 밖이다.
+    write_file_atomic(&dst, &bytes).map_err(|e| format!("스냅샷 쓰기 실패: {e}"))?;
     prune_snapshots(&dir, keep, protect);
     Ok(SnapshotOutcome::Written(dst))
 }
@@ -328,11 +309,50 @@ pub(crate) fn recovery_candidates(store_file: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// 백업 JSON 복원 직전의 자동 스냅샷 (T-6). 현재 상태를 남기지 못하면 Err — 설정 창은
-/// 그때 복원을 진행하지 않는다. 반환: 새로 만든 스냅샷 이름(직전과 같아 생략했으면 None).
+/// 백업 JSON 파일 복원 (T-6) — 스냅샷 복원과 같은 경로: 내용 검증 → 현재 상태 스냅샷
+/// (남기지 못하면 중단) → write_store 원자 교체(src "restore", 모든 창이 다시 그림) →
+/// 교체가 성공한 뒤에만 손상 차단을 재평가해 푼다. json은 설정 창이 migrate한 결과다.
 #[tauri::command]
-pub fn snapshot_now(app: AppHandle) -> Result<Option<String>, String> {
-    snapshot_logged(&app, "before-backup-restore")
+pub fn restore_backup(app: AppHandle, json: String) -> Result<RestoreResult, String> {
+    if !is_valid_store(json.as_bytes()) {
+        return Err("백업 파일 형식이 올바르지 않습니다".into());
+    }
+    let p = store_path(&app)?;
+    let _guard = lock_snapshots();
+    let pre = take_snapshot_in(
+        &p,
+        &snapshot_stamp(),
+        retention::current().snapshot_keep,
+        None,
+    )
+    .inspect_err(|e| {
+        diag::error(
+            "snapshot",
+            &format!("backup-restore FAIL pre-snapshot: {e}"),
+        )
+    })?;
+    write_store(&app, &p, &json, RESTORE_SRC)?;
+    refresh_health(&p);
+    let pre_snapshot = written_name(&pre);
+    diag::info(
+        "snapshot",
+        &format!(
+            "restored backup file bytes={} pre={}",
+            json.len(),
+            pre_snapshot.as_deref().unwrap_or("-")
+        ),
+    );
+    Ok(RestoreResult {
+        restored: "backup".into(),
+        pre_snapshot,
+    })
+}
+
+fn written_name(o: &SnapshotOutcome) -> Option<String> {
+    match o {
+        SnapshotOutcome::Written(dst) => dst.file_name().map(|n| n.to_string_lossy().into_owned()),
+        _ => None,
+    }
 }
 
 /// 주기 판정 — 마지막 시도 후 interval이 지났으면 (true, now). 벽시계가 뒤로 가면
@@ -367,9 +387,9 @@ pub(crate) fn snapshot_loop(app: AppHandle) {
     loop {
         std::thread::sleep(check);
         let (due, next) = next_due(last, SystemTime::now(), interval);
-        last = next;
-        if due {
-            take_snapshot(&app, "daily");
+        // 쓰기가 실패하면(점유·디스크) 기준을 옮기지 않아 다음 판정(최대 10분 뒤)에 다시 시도한다.
+        if !due || snapshot_logged(&app, "daily").is_ok() {
+            last = next;
         }
     }
 }
@@ -408,14 +428,12 @@ pub fn restore_snapshot(app: AppHandle, name: String) -> Result<RestoreResult, S
     if pre == SnapshotOutcome::Invalid {
         diag::warn(
             "snapshot",
-            "restore: current store is invalid — kept only as store.bak.json",
+            "restore: current store.json is corrupt — write_store keeps it as store.corrupt-*.json",
         );
     }
     write_store(&app, &p, &json, RESTORE_SRC)?;
-    let pre_snapshot = match pre {
-        SnapshotOutcome::Written(dst) => dst.file_name().map(|n| n.to_string_lossy().into_owned()),
-        _ => None,
-    };
+    refresh_health(&p);
+    let pre_snapshot = written_name(&pre);
     diag::info(
         "snapshot",
         &format!(

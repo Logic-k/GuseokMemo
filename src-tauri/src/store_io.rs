@@ -58,6 +58,24 @@ pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.sync_all()
 }
 
+/// 보조 파일(.bak·스냅샷·충돌본·손상본)의 원자적 쓰기 — `<dst 확장자 대신 .tmp>`에
+/// fsync로 쓴 뒤 rename(재시도). 실패하면 tmp를 남기지 않는다. store.json 자체는
+/// replace_store_file(현재본 보존 포함)이 맡는다.
+pub(crate) fn write_file_atomic(dst: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = dst.with_extension("tmp");
+    write_synced(&tmp, bytes).map_err(|e| e.to_string())?;
+    rename_with_retry(
+        &RENAME_RETRY_DELAYS_MS,
+        || fs::rename(&tmp, dst),
+        std::thread::sleep,
+    )
+    .map(|_| ())
+    .map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
 // ==================== 손상 저장본 보호 (T-1) ====================
 //
 // 비어 있지 않은 손상 store.json이 있으면 예전에는 (1) load가 .bak로 넘어가지 않아 JS가
@@ -129,7 +147,10 @@ fn preserve_current(p: &Path) -> Result<(), String> {
         return Ok(()); // 아직 없음 — 첫 저장
     };
     if is_valid_store(&cur) {
-        let _ = fs::write(p.with_file_name("store.bak.json"), &cur);
+        // .bak도 tmp+fsync→rename — 정전 때 반쯤 쓰인 .bak가 남지 않게. 실패해도 저장은 계속한다.
+        if let Err(e) = write_file_atomic(&p.with_file_name("store.bak.json"), &cur) {
+            diag::warn("save-store", &format!("store.bak.json write failed: {e}"));
+        }
         return Ok(());
     }
     if is_blank(&cur) {
@@ -283,15 +304,23 @@ pub fn store_health(app: AppHandle) -> Result<StoreHealth, String> {
     Ok(h.clone())
 }
 
-/// '새로 시작' — 복구하지 못한 손상본(store.corrupt-*.json으로 보관됨)을 두고 저장을
-/// 다시 허용한다. 다음 저장이 store.json을 현재 화면 상태로 교체한다.
+/// 차단 우회 쓰기(복원·새로 시작) 뒤 상태 재평가 — store.json이 정상이 됐으면 차단을 푼다.
+pub(crate) fn refresh_health(p: &Path) {
+    reevaluate_block(&mut lock_health(), p);
+}
+
+/// '새로 시작' — 복구하지 못한 손상본(store.corrupt-*.json으로 보관됨)을 두고 지금 화면의
+/// 상태로 store.json을 교체한다. 차단은 교체가 성공한 뒤에만 풀린다(실패하면 그대로 막힘).
 #[tauri::command]
-pub fn clear_save_block() {
-    let mut h = lock_health();
-    if h.status == "blocked" {
-        *h = StoreHealth::ok();
-        diag::warn("store-guard", "save block cleared by user (start fresh)");
+pub fn start_fresh(app: AppHandle, webview: WebviewWindow, json: String) -> Result<(), String> {
+    if !is_valid_store(json.as_bytes()) {
+        return Err("저장할 내용이 올바르지 않습니다".into());
     }
+    let p = store_path(&app)?;
+    write_store(&app, &p, &json, webview.label())?;
+    refresh_health(&p);
+    diag::warn("store-guard", "started fresh by user — corrupt copy kept");
+    Ok(())
 }
 
 /// fs::rename 실패(Windows 파일 점유: 백신·인덱서·동기 클라이언트) 시 재시도 전에
@@ -458,6 +487,12 @@ fn copy_store_to_dir(from_dir: &Path, to_dir: &Path) -> Result<bool, String> {
     if !src.exists() {
         return Ok(false); // 옮길 저장본이 없다 — 대상의 기존 파일은 그대로 둔다.
     }
+    // T-1 — 손상된 저장본은 옮기지 않는다(대상 폴더의 정상 store.json을 손상본으로 덮지 않게).
+    if !fs::read(&src).is_ok_and(|b| is_valid_store(&b)) {
+        return Err(
+            "현재 저장 파일이 손상돼 옮길 수 없습니다 — 먼저 설정 › 저장에서 복원하세요".into(),
+        );
+    }
     if dst.exists() {
         fs::copy(&dst, to_dir.join("store.bak.json"))
             .map_err(|e| format!("대상 폴더의 기존 store.json 보존 실패: {e}"))?;
@@ -586,7 +621,14 @@ pub fn set_data_dir(app: AppHandle, path: Option<String>) -> Result<(), String> 
     let info = match set_data_dir_impl(&dir, path.as_deref()) {
         Ok(i) => i,
         Err(e) => {
-            diag::error("set-data-dir", &format!("FAIL path={path:?} err={e}"));
+            // 경로는 Display로 — {:?}는 백슬래시를 두 겹으로 써 사용자명 가림을 비켜 간다.
+            diag::error(
+                "set-data-dir",
+                &format!(
+                    "FAIL path={} err={e}",
+                    path.as_deref().unwrap_or("(default)")
+                ),
+            );
             return Err(e);
         }
     };
@@ -598,7 +640,11 @@ pub fn set_data_dir(app: AppHandle, path: Option<String>) -> Result<(), String> 
     update_schedule_from_store(&raw);
     diag::info(
         "set-data-dir",
-        &format!("ok path={path:?} effective={}", info.effective_path),
+        &format!(
+            "ok path={} effective={}",
+            path.as_deref().unwrap_or("(default)"),
+            info.effective_path
+        ),
     );
     Ok(())
 }
@@ -762,9 +808,10 @@ pub(crate) fn store_watch_loop(app: AppHandle) {
                     if raw.trim().is_empty() {
                         // 반영할 내용이 없다 — 스탬프는 전진 유지(후속 쓰기는 새 스탬프).
                         diag::warn("store-watch", &format!("empty {}", p.display()));
-                    } else if serde_json::from_str::<serde_json::Value>(&raw).is_err() {
-                        // 동기 클라이언트의 중간 상태(반쯤 쓰인 파일) — 무효 내용을
-                        // 브로드캐스트하지 않는다. 완성 쓰기는 스탬프가 달라 재감지된다.
+                    } else if !is_valid_store(raw.as_bytes()) {
+                        // 동기 클라이언트의 중간 상태(반쯤 쓰인 파일)나 객체가 아닌 JSON([]·null·
+                        // 숫자) — 브로드캐스트하면 migrate가 기본값으로 덮는다. 완성 쓰기는
+                        // 스탬프가 달라 재감지된다.
                         diag::warn("store-watch", &format!("invalid {}", p.display()));
                     } else {
                         diag::info(
@@ -863,19 +910,8 @@ fn write_stamped_copy(
     bytes: &[u8],
 ) -> Result<PathBuf, String> {
     let dst = pick_stamped_path(dir, kind, stamp);
-    let tmp = dst.with_extension("tmp");
-    write_synced(&tmp, bytes).map_err(|e| e.to_string())?;
-    match rename_with_retry(
-        &RENAME_RETRY_DELAYS_MS,
-        || fs::rename(&tmp, &dst),
-        std::thread::sleep,
-    ) {
-        Ok(_) => Ok(dst),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp); // 실패한 tmp는 잔재로 두지 않는다
-            Err(e.to_string())
-        }
-    }
+    write_file_atomic(&dst, bytes)?;
+    Ok(dst)
 }
 
 /// 충돌본 쓰기 직렬화 — 창이 여럿이어도 invoke는 단일 Rust 프로세스에 모이므로,
@@ -1267,7 +1303,22 @@ mod tests {
         assert_eq!(fs::read(&bak).unwrap(), b"{\"v\":1}");
         assert_eq!(corrupt_copies(&dir).len(), 1);
         assert!(!dir.join("store.tmp.json").exists());
+        assert!(!dir.join("store.bak.tmp").exists()); // .bak도 tmp→rename, 잔재 없음
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_store_to_dir_refuses_corrupt_source() {
+        // 손상 차단 중 저장 폴더를 바꿔도 대상의 정상 store.json을 손상본으로 덮지 않는다.
+        let from = datadir_fixture("copy-corrupt-from");
+        let to = datadir_fixture("copy-corrupt-to");
+        fs::write(from.join("store.json"), b"{\"v\":").unwrap();
+        fs::write(to.join("store.json"), b"{\"keep\":1}").unwrap();
+        assert!(copy_store_to_dir(&from, &to).is_err());
+        assert_eq!(fs::read(to.join("store.json")).unwrap(), b"{\"keep\":1}");
+        assert!(!to.join("store.bak.json").exists());
+        let _ = fs::remove_dir_all(&from);
+        let _ = fs::remove_dir_all(&to);
     }
 
     #[test]

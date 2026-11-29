@@ -10,7 +10,7 @@ globalThis.window = {
   __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "node-test" } } },
   addEventListener() {},
 };
-const { migrate, normalizeTrash, SCHEMA_VERSION } = await import("../src/store.js");
+const { migrate, normalizeTrash, SCHEMA_VERSION, state, trashIndex, restoreFromTrash, MAX_INDEXES } = await import("../src/store.js");
 
 const fixture = (name) =>
   JSON.parse(readFileSync(new URL(`../plan_setup/fixtures/${name}`, import.meta.url), "utf8"));
@@ -99,4 +99,54 @@ test("without a retention policy nothing is purged", () => {
   const list = [{ id: "x1", deletedAt: new Date(NOW - 400 * DAY).toISOString(), index: { id: "i" } }];
   assert.equal(normalizeTrash(list, { now: NOW, trashDays: undefined }).length, 1);
   assert.equal(normalizeTrash(list, { now: NOW, trashDays: 30 }).length, 0);
+});
+
+// --- 휴지통 코어(trashIndex·restoreFromTrash) — 모듈 state를 직접 채워 엣지를 본다 ---
+function seed(indexes, lastIndexId) {
+  state.indexes = indexes.map((i) => ({ title: i.id, content: "", images: [], hidden: false, ...i }));
+  state.trash = [];
+  state.common.lastIndexId = lastIndexId || state.indexes[0].id;
+}
+
+test("trashing keeps the last index and refuses unknown ids", () => {
+  seed([{ id: "only" }]);
+  assert.equal(trashIndex("only"), null);
+  assert.equal(state.indexes.length, 1);
+  seed([{ id: "a" }, { id: "b" }]);
+  assert.equal(trashIndex("nope"), null);
+  assert.equal(state.trash.length, 0);
+});
+
+test("trashing the last visible index shows another and moves lastIndexId", () => {
+  seed([{ id: "h1", hidden: true }, { id: "v1" }, { id: "h2", hidden: true }], "v1");
+  const entry = trashIndex("v1", NOW);
+  assert.ok(entry);
+  assert.equal(entry.deletedAt, new Date(NOW).toISOString());
+  assert.equal(entry.index.id, "v1");
+  assert.ok(state.indexes.some((i) => i.hidden !== true), "one index must stay visible");
+  assert.equal(state.indexes[0].hidden, false);
+  assert.equal(state.common.lastIndexId, "h1");
+});
+
+test("restore appends, keeps data, and renames an id that is already taken", () => {
+  seed([{ id: "a" }, { id: "b", content: "<p>B</p>", images: [{ src: "x" }] }]);
+  const entry = trashIndex("b", NOW);
+  state.indexes.push({ id: "b", title: "same id came back", content: "", images: [], hidden: false });
+  const r = restoreFromTrash(entry.id);
+  assert.equal(r.ok, true);
+  assert.notEqual(r.index.id, "b");
+  assert.equal(r.index.content, "<p>B</p>");
+  assert.deepStrictEqual(r.index.images, [{ src: "x" }]);
+  assert.equal(state.indexes[state.indexes.length - 1], r.index);
+  assert.equal(state.trash.length, 0);
+  assert.deepStrictEqual(restoreFromTrash(entry.id), { ok: false, reason: "missing" });
+});
+
+test("restore is refused at the index limit and the entry stays", () => {
+  seed(Array.from({ length: MAX_INDEXES }, (_, i) => ({ id: "f" + i })));
+  const entry = trashIndex("f0", NOW);
+  state.indexes.push({ id: "refill", title: "r", content: "", images: [], hidden: false });
+  assert.equal(state.indexes.length, MAX_INDEXES);
+  assert.deepStrictEqual(restoreFromTrash(entry.id), { ok: false, reason: "full" });
+  assert.equal(state.trash.length, 1);
 });

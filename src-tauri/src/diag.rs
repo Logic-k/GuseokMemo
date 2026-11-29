@@ -145,19 +145,26 @@ fn replace_ci(
 }
 
 /// 경로의 사용자명 가리기 — 진단 로그·진단 복사에 사용자 프로필 경로와 사용자명이
-/// 그대로 남지 않게 한다. 프로필 경로(\·/ 표기 모두)는 %USERPROFILE%로, 그 밖의 경로
-/// 조각으로 나온 사용자명(D:\<이름>\메모 등)은 <user>로 바꾼다.
+/// 그대로 남지 않게 한다. 프로필 경로(\·/·Debug의 \\ 표기 모두, 경로 조각 경계에서만)는
+/// %USERPROFILE%로, 그 밖의 경로 조각으로 나온 사용자명(D:\<이름>\메모 등)은 <user>로
+/// 바꾼다. 사용자명은 USERNAME과 프로필 폴더 이름 둘 다 본다 — Microsoft 계정·이름을 바꾼
+/// 계정은 두 값이 다르다.
 fn mask_with(text: &str, profile: Option<&str>, user: Option<&str>) -> String {
+    let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_');
     let mut s = text.to_string();
-    if let Some(p) = profile
+    let profile = profile
         .map(|p| p.trim_end_matches(['\\', '/']))
-        .filter(|p| p.len() > 3)
-    {
-        s = replace_ci(&s, p, "%USERPROFILE%", |_| true);
-        s = replace_ci(&s, &p.replace('\\', "/"), "%USERPROFILE%", |_| true);
+        .filter(|p| p.len() > 3);
+    if let Some(p) = profile {
+        for variant in [p.replace('\\', "\\\\"), p.to_string(), p.replace('\\', "/")] {
+            s = replace_ci(&s, &variant, "%USERPROFILE%", boundary);
+        }
     }
-    if let Some(u) = user.map(str::trim).filter(|u| !u.is_empty()) {
-        let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_');
+    let leaf = profile.and_then(|p| p.rsplit(['\\', '/']).next());
+    for u in [user.map(str::trim), leaf].into_iter().flatten() {
+        if u.is_empty() {
+            continue;
+        }
         for sep in ['\\', '/'] {
             s = replace_ci(&s, &format!("{sep}{u}"), &format!("{sep}<user>"), boundary);
         }
@@ -229,28 +236,33 @@ fn log_panic(text: &str) {
 pub(crate) fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let thread = std::thread::current();
-        let name = thread.name().unwrap_or("<unnamed>");
-        let loc = info
-            .location()
-            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-            .unwrap_or_else(|| "?".into());
-        // payload_as_str()는 1.91부터라 MSRV(1.90)에 맞춰 직접 꺼낸다.
-        let payload = info.payload();
-        let msg = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("<non-string panic payload>");
-        // 백트레이스는 앞 30줄만 — 한 번의 panic이 '진단 정보 복사'의 최근 100줄을 다 차지하지 않게.
-        let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let bt: Vec<&str> = bt.lines().take(30).collect();
-        log_panic(&format!(
-            "thread '{name}' panicked at {loc}: {msg}\n{}",
-            bt.join("\n")
-        ));
+        log_panic(&panic_text(info));
         default_hook(info);
     }));
+}
+
+/// panic 한 건의 기록 문구 — 스레드 이름·위치·메시지 + 백트레이스 앞 30줄(한 번의 panic이
+/// '진단 정보 복사'의 최근 100줄을 다 차지하지 않게).
+fn panic_text(info: &std::panic::PanicHookInfo<'_>) -> String {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("<unnamed>");
+    let loc = info
+        .location()
+        .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+        .unwrap_or_else(|| "?".into());
+    // payload_as_str()는 1.91부터라 MSRV(1.90)에 맞춰 직접 꺼낸다.
+    let payload = info.payload();
+    let msg = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("<non-string panic payload>");
+    let bt = std::backtrace::Backtrace::force_capture().to_string();
+    let bt: Vec<&str> = bt.lines().take(30).collect();
+    format!(
+        "thread '{name}' panicked at {loc}: {msg}\n{}",
+        bt.join("\n")
+    )
 }
 
 /// 최근 n줄 — 현재 파일부터 거슬러 올라가며(.1, .2) 모자란 줄을 앞에 채운다.
@@ -500,17 +512,42 @@ mod tests {
             "D:\\kimchi\\x skim"
         );
         assert_eq!(mask_with("no path", None, None), "no path");
+        // 프로필 경계 — C:\Users\kim은 C:\Users\kimchi를 가리지 않는다
+        assert_eq!(
+            mask_with("C:\\Users\\kimchi\\x", Some("C:\\Users\\kim"), None),
+            "C:\\Users\\kimchi\\x"
+        );
+        // Debug 표기(\\ 두 겹)와, 사용자명과 다른 프로필 폴더 이름(Microsoft 계정 등)
+        assert_eq!(
+            mask_with(
+                "path=\"C:\\\\Users\\\\kimmi\\\\Sync\" and D:\\kimmi\\memo",
+                Some("C:\\Users\\kimmi"),
+                Some("김민오")
+            ),
+            "path=\"%USERPROFILE%\\\\Sync\" and D:\\<user>\\memo"
+        );
     }
 
     #[test]
-    fn panic_hook_writes_to_log() {
+    fn panic_text_records_thread_location_and_message() {
+        // 전역 상태(LOG_DIR)는 건드리지 않는다 — 이 스레드의 panic만 임시 폴더에 쓰는 hook을
+        // 잠깐 끼우고, 다른 테스트 스레드의 panic은 원래 hook으로 넘긴 뒤 되돌린다.
         let dir = tmp_dir("panic");
-        init(dir.clone());
-        install_panic_hook();
+        let me = std::thread::current().id();
+        let prev: std::sync::Arc<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync> =
+            std::sync::Arc::from(std::panic::take_hook());
+        let (d2, p2) = (dir.clone(), prev.clone());
+        std::panic::set_hook(Box::new(move |info| {
+            if std::thread::current().id() == me {
+                let line = format_line(Level::Error, "panic", &panic_text(info));
+                let _ = append_line(&d2, &line, LOG_MAX_BYTES, LOG_KEEP_FILES);
+            } else {
+                p2(info);
+            }
+        }));
         let r = std::panic::catch_unwind(|| panic!("diag-panic-probe"));
-        // 테스트 바이너리 전역 hook을 기본값으로 되돌린다.
         let _ = std::panic::take_hook();
-        *lock_log() = None;
+        std::panic::set_hook(Box::new(move |info| prev(info)));
         assert!(r.is_err());
         let text = fs::read_to_string(dir.join(LOG_FILE)).unwrap();
         assert!(text.contains("ERROR panic :: thread '"), "{text}");

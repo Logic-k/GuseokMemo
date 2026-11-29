@@ -198,7 +198,10 @@ inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
   JSON 객체로 파싱되지 않는 저장본은 찍지 않고, 직전 스냅샷과 내용이 같으면 생략한다
   (재시작이 잦아도 보존 칸이 같은 내용으로 차지 않게). 보존은 이름 패턴 일치 파일 중 최신
   N개(기본 14). 복원은 대상 검증 → 현재 상태 스냅샷(실패 시 중단) → `write_store`(save_store와
-  같은 원자적 쓰기·브로드캐스트 src `"restore"`·스케줄 갱신). 폴더 지정(TD-05)을 바꾸면 이전
+  같은 원자적 쓰기·브로드캐스트 src `"restore"`·스케줄 갱신). 백업 JSON 파일 복원(T-6)도 같은 경로
+  (`restore_backup`)를 타며, 설정 창은 쓰기가 성공해 브로드캐스트가 올 때까지 state를 바꾸지 않는다.
+  복원 직전에는 대기 중인 디바운스 편집만 내리고(`flushPendingSave`), 복원·외부 변경을 받은 창은
+  낡은 저장 타이머를 취소한다. 폴더 지정(TD-05)을 바꾸면 이전
   폴더의 스냅샷은 그 자리에 남는다(충돌본과 같은 콜드 백업).
 - **휴지통**(store.js, `SCHEMA_VERSION` 3): 인덱스 삭제 = 최상위 `trash[]`로 이동
   (`{ id, deletedAt(UTC ISO), index }`). 로드(migrate) 시 보관 일수(기본 30) 지난 항목을
@@ -209,7 +212,8 @@ inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
 - **손상본 보호(T-1)**: 저장 직전 현재 store.json이 정상일 때만 `.bak`로 복사하고, 손상본은
   `store.corrupt-<시각>.json`으로 보관한다(정상 .bak를 손상본이 밀어내던 결함). 부팅 시 손상을
   만나면 .bak → 최신 유효 스냅샷 순으로 복구하고, 복구할 곳이 없으면 store.json을 그대로 둔 채
-  저장을 막는다(`store_health`, 설정 › 저장 배너·'새로 시작'). tmp 파일은 모두 `sync_all` 뒤
+  저장을 막는다(`store_health`, 설정 › 저장 배너·'새로 시작'=`start_fresh`). 차단은 복원·새로 시작의
+  교체가 성공한 뒤에만 풀린다. 객체가 아닌 JSON(`[]`·`null`)도 손상으로 본다(부팅·외부 변경 감시 공통). tmp 파일은 모두 `sync_all` 뒤
   rename(T-3).
 - **진단 로그**(`diag.rs`): `app_log_dir/guseok-memo.log`, 1MB 회전 × 3개. panic hook(스레드·위치·
   메시지·백트레이스 앞 30줄), Rust 오류 지점, JS `error`/`unhandledrejection`·저장 실패(창당

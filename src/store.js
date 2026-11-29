@@ -281,13 +281,17 @@ export async function initStore(onExternal) {
       // 자기 창이 저장한 에코는 무시한다 — 타이핑 도중 state 교체로 IME 조합이 깨지는 것을 막는다.
       if (!payload || payload.src === WIN_LABEL) return;
       const incoming = JSON.parse(payload.raw);
-      if (!incoming) return;
+      // 객체가 아닌 JSON([]·null·숫자)은 migrate가 기본값으로 바꿔 state를 덮는다 — 무시.
+      if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return;
       const localJson = JSON.stringify(state);
       if (JSON.stringify(incoming) === localJson) {
         // 내용 동일 — 디스크가 이미 우리 상태라 덮어쓰이는 것이 없다. 기준선만 맞춘다.
         lastSavedJson = localJson;
         return;
       }
+      // 복원·외부 변경은 state를 통째로 바꾼다 — 대기 중인 디바운스 저장이 새 state가 오기
+      // 전에 옛 내용을 디스크에 쓰지 않게 지금 취소한다(외부 충돌이면 로컬본은 충돌본으로 보관).
+      if (payload.src === "restore" || payload.src === "external") cancelPendingSave();
       // OQ-03 — 외부 변경 + 로컬 미저장 편집 = 충돌: 외부본을 적용하되 덮어쓰이는
       // 로컬본 전체를 store.conflict-*.json으로 보관한다. 이 이벤트가 충돌을 소유하고
       // 기준선을 당겨 두면, 적용이 끝나기 전 도착한 후속 이벤트가 같은 로컬본을
@@ -336,10 +340,37 @@ function reportSaveFailure(err) {
   emit("guseok://save-failed", { win: WIN_LABEL, error: msg }).catch(() => {});
 }
 
+// 디바운스로 밀린 저장 호출자들의 resolve — 뒤의 호출이 앞 타이머를 취소해도 앞 호출자의
+// Promise가 영영 끝나지 않는 일이 없게, 실제로 돈 저장의 결과로 함께 끝낸다.
+let pendingResolves = [];
+function takePending() {
+  const list = pendingResolves;
+  pendingResolves = [];
+  return list;
+}
+
+// 대기 중인 디바운스 저장을 버린다(복원·외부 변경 적용 시). 대기 호출자는 true(대체됨)로 끝난다.
+function cancelPendingSave() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  for (const r of takePending()) r(true);
+}
+
+// 대기 중인 디바운스 편집만 지금 내린다 — 대기가 없으면 아무것도 쓰지 않는다(다른 창이 쓴
+// 최신 디스크를 이 창의 상태로 덮지 않게, 저장이 막혀 있으면 가짜 실패 알림도 내지 않게).
+export function flushPendingSave() {
+  if (!saveTimer) return Promise.resolve(true);
+  return saveStore({ immediate: true });
+}
+
 // 반환 Promise는 저장 성공 여부(true/false)로 끝난다 — 설정 창이 "저장됨"을 거짓으로
 // 띄우지 않게(T-7).
 export function saveStore({ immediate = false } = {}) {
-  if (saveTimer) clearTimeout(saveTimer);
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
   const run = async () => {
     const json = JSON.stringify(state);
     try {
@@ -355,11 +386,17 @@ export function saveStore({ immediate = false } = {}) {
       return false;
     }
   };
-  if (immediate) return run();
+  const settle = (waiting) => (ok) => {
+    for (const r of waiting) r(ok);
+    return ok;
+  };
+  // 즉시 저장은 취소된 앞 디바운스 호출자들까지 이 저장의 결과로 끝낸다(같은 state를 쓴다).
+  if (immediate) return run().then(settle(takePending()));
   return new Promise((resolve) => {
+    pendingResolves.push(resolve);
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      run().then(resolve, resolve);
+      run().then(settle(takePending()));
     }, 260);
   });
 }
@@ -368,6 +405,7 @@ window.addEventListener("pagehide", () => {
   if (!saveTimer) return;
   clearTimeout(saveTimer);
   saveTimer = null;
+  pendingResolves = [];
   try {
     invoke("save_store", { json: JSON.stringify(state) });
   } catch {}

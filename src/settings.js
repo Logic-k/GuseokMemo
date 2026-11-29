@@ -4,7 +4,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { state, initStore, saveStore, defaultIndex, applyTheme, migrate, MAX_INDEXES, setIndexHidden, defaultTemplate, defaultSnippet, trashIndex, restoreFromTrash, trashDaysLeft, retentionPolicy } from "./store.js";
+import { state, initStore, saveStore, flushPendingSave, defaultIndex, applyTheme, migrate, MAX_INDEXES, setIndexHidden, defaultTemplate, defaultSnippet, trashIndex, restoreFromTrash, trashDaysLeft, retentionPolicy } from "./store.js";
+import { logError } from "./diag.js";
 import { insertSnippet } from "./templates.js";
 import { THEMES, RATIOS, FONTS } from "./themes.js";
 import {
@@ -71,9 +72,10 @@ async function commit(msg = "저장됨") {
 
 // T-6 — 인앱 확인 상자. 브라우저 confirm()은 창 이벤트를 막아(WebView2 자동화 포함)
 // 쓰지 않는다. body에 붙여 탭 재렌더에도 남고, Esc·취소는 false. Promise<boolean>.
+let closeConfirm = null; // 열린 확인 상자를 취소로 닫는 함수 — 다시 열면 앞 것을 먼저 정리
 function confirmBox(title, detail, okLabel) {
+  closeConfirm?.();
   return new Promise((resolve) => {
-    document.getElementById("confirmBox")?.remove();
     const box = el("div", "confirm-box");
     box.id = "confirmBox";
     box.setAttribute("role", "alertdialog");
@@ -92,10 +94,13 @@ function confirmBox(title, detail, okLabel) {
       }
     };
     const done = (v) => {
+      if (closeConfirm === cancelThis) closeConfirm = null;
       document.removeEventListener("keydown", onKey, true);
       box.remove();
       resolve(v);
     };
+    const cancelThis = () => done(false);
+    closeConfirm = cancelThis;
     cancel.onclick = () => done(false);
     ok.onclick = () => done(true);
     document.addEventListener("keydown", onKey, true);
@@ -989,20 +994,26 @@ function fmtBytes(n) {
 // T-1 — 부팅 때 손상 store.json을 만났는지. blocked면 저장이 멈춰 있으므로 선택지를 준다.
 function renderStoreHealth(health) {
   if (!health || health.status === "ok") return;
-  const q = health.quarantined || "store.corrupt-*.json";
+  const q = health.quarantined; // 빈(0바이트) 파일을 복구했으면 보관할 내용이 없어 null
   const box = el("div", "store-banner" + (health.status === "recovered" ? " info" : ""));
   box.id = "storeHealth";
   box.dataset.status = health.status;
   if (health.status === "recovered") {
     box.appendChild(
-      el("p", "store-note", `이번 실행에서 손상된 저장 파일을 발견해 ${health.source || "백업"}에서 복구했어요. 손상된 파일은 ${q}로 보관했어요.`)
+      el(
+        "p",
+        "store-note",
+        q
+          ? `이번 실행에서 손상된 저장 파일을 발견해 ${health.source || "백업"}에서 복구했어요. 손상된 파일은 ${q}로 보관했어요.`
+          : `이번 실행에서 저장 파일이 비어 있어 ${health.source || "백업"}에서 복구했어요.`
+      )
     );
   } else {
     box.appendChild(
       el(
         "div",
         "store-err",
-        `저장 파일(store.json)이 손상됐고 복구할 백업·스냅샷이 없어 저장을 멈췄어요. 손상된 파일은 ${q}로 보관했어요. 아래 스냅샷에서 복원하거나, 일반 탭의 '복원'으로 백업 파일을 불러오거나, 새로 시작하세요.`
+        `저장 파일(store.json)이 손상됐고 복구할 백업·스냅샷이 없어 저장을 멈췄어요.${q ? ` 손상된 파일은 ${q}로 보관했어요.` : ""} 아래 스냅샷에서 복원하거나, 공통 탭의 '복원'으로 백업 파일을 불러오거나, 새로 시작하세요.`
       )
     );
     const fresh = el("button", "btn danger", "새로 시작");
@@ -1010,12 +1021,18 @@ function renderStoreHealth(health) {
     fresh.onclick = async () => {
       const ok = await confirmBox(
         "새로 시작할까요?",
-        `지금 화면의 메모로 저장을 다시 시작합니다. 손상된 파일은 ${q}에 그대로 남습니다.`,
+        `지금 화면의 메모로 저장을 다시 시작합니다.${q ? ` 손상된 파일은 ${q}에 그대로 남습니다.` : ""}`,
         "새로 시작"
       );
       if (!ok) return;
-      await invoke("clear_save_block").catch(() => {});
-      const saved = await saveStore({ immediate: true });
+      // 교체가 성공한 뒤에만 차단이 풀린다(Rust start_fresh) — 실패하면 계속 막혀 있다.
+      let saved = true;
+      try {
+        await invoke("start_fresh", { json: JSON.stringify(state) });
+      } catch (err) {
+        saved = false;
+        logError("start fresh failed: " + String(err && err.message ? err.message : err));
+      }
       status(saved ? "새로 시작했어요 · 이제 변경 내용이 저장됩니다" : "저장하지 못했어요 · 진단 정보를 확인해주세요");
       render();
     };
@@ -1058,7 +1075,7 @@ function renderSnapshots(snaps) {
         "복원"
       );
       if (!ok) return;
-      await saveStore({ immediate: true }); // 대기 중인 편집까지 복원 직전 스냅샷에 담기게
+      await flushPendingSave(); // 대기 중인 편집만 내려 복원 직전 스냅샷에 담기게(없으면 쓰지 않음)
       try {
         const r = await invoke("restore_snapshot", { name: s.name });
         status(`${label} 스냅샷으로 복원했어요` + (r && r.preSnapshot ? " · 복원 전 상태도 스냅샷으로 남겼어요" : ""));
@@ -1167,12 +1184,12 @@ export async function restoreFromFile(path) {
       status("복원을 취소했어요");
       return;
     }
-    await saveStore({ immediate: true }); // 대기 중인 편집까지 디스크에 내린 뒤 스냅샷
-    await invoke("snapshot_now"); // 실패하면 예외 — 복원하지 않는다
-    await invoke("clear_save_block"); // 손상 차단 중이었다면 사용자가 고른 백업으로 저장 재개
-    Object.assign(state, next);
-    await commit("복원했어요 · 복원 전 상태는 스냅샷으로 남겼어요");
-    render();
+    await flushPendingSave(); // 대기 중인 편집만 내려 복원 직전 스냅샷에 담기게
+    // 스냅샷 복원과 같은 Rust 경로 — 직전 스냅샷(실패하면 중단) → 원자 교체 → src "restore"
+    // 브로드캐스트로 이 창을 포함한 모든 창이 다시 그린다. 손상 차단은 교체 성공 뒤에만 풀린다.
+    // state는 여기서 바꾸지 않는다(쓰기가 실패하면 메모리와 디스크가 갈라지지 않게).
+    const r = await invoke("restore_backup", { json: JSON.stringify(next) });
+    status("복원했어요" + (r && r.preSnapshot ? " · 복원 전 상태는 스냅샷으로 남겼어요" : ""));
   } catch (err) {
     status("복원 실패: " + String(err));
   }

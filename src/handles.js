@@ -419,7 +419,9 @@ async function announceStoreHealth() {
   }
   if (!h || h.status === "ok") return;
   if (h.status === "recovered") {
-    showNotice("store-recovered", "저장 파일을 백업에서 복구했어요", "복구", `손상된 파일은 ${h.quarantined || "따로"} 보관했어요 · 복구 원본: ${h.source || "-"}`);
+    // 빈(0바이트) 파일을 복구했으면 보관한 손상본이 없다(quarantined null).
+    const kept = h.quarantined ? `손상된 파일은 ${h.quarantined}로 보관했어요` : "저장 파일이 비어 있었어요";
+    showNotice("store-recovered", "저장 파일을 백업에서 복구했어요", "복구", `${kept} · 복구 원본: ${h.source || "-"}`);
   } else if (h.status === "blocked") {
     showNotice("store-blocked", "저장 파일이 손상돼 저장을 멈췄어요", "저장 중지", "설정 › 저장에서 스냅샷·백업으로 복원하거나 새로 시작하세요");
     await openStorageSettings();
