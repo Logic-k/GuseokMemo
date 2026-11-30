@@ -23,7 +23,9 @@ function render(items) {
   host.innerHTML = "";
   (items || []).forEach((it) => {
     const el = document.createElement("div");
-    el.className = "rem-toast" + (it.missed ? " missed" : "") + (it.kind === "conflict" ? " conflict" : "");
+    // notice(저장 실패·저장 파일 복구 알림)는 충돌 토스트와 같은 강조 모양을 쓴다.
+    const accent = it.kind === "conflict" || it.kind === "notice";
+    el.className = "rem-toast" + (it.missed ? " missed" : "") + (accent ? " conflict" : "");
 
     const body = document.createElement("button");
     body.className = "rem-toast-body";
@@ -39,6 +41,14 @@ function render(items) {
       badge.className = "rem-badge-miss conflict";
       badge.textContent = "충돌본 보관";
       title.appendChild(badge);
+    } else if (it.kind === "notice") {
+      title.textContent = it.title || "알림";
+      if (it.badge) {
+        const badge = document.createElement("span");
+        badge.className = "rem-badge-miss conflict";
+        badge.textContent = it.badge;
+        title.appendChild(badge);
+      }
     } else {
       title.textContent = `${it.title || "메모"} — ${fmtTime(it.at)} 알림`;
       if (it.missed) {
@@ -58,7 +68,7 @@ function render(items) {
     }
 
     body.addEventListener("click", () => {
-      emitTo("handles", "guseok://toast-open", { indexId: it.indexId, reminderId: it.reminderId }).catch(() => {});
+      emitTo("handles", "guseok://toast-open", { indexId: it.indexId, reminderId: it.reminderId, action: it.action || null }).catch(() => {});
     });
 
     const x = document.createElement("button");

@@ -28,6 +28,9 @@ jobs:
 
       - run: npm ci
 
+      # store.json 마이그레이션 fixture 테스트(구버전 store → 현재 스키마 무손실)
+      - run: npm test
+
       # tauri::generate_context!가 컴파일 타임에 dist/를 평가하므로 Rust 게이트 전에 선행 필수
       - run: npm run build
 
