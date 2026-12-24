@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "common": {
+    "monitor": "auto",
+    "side": "left",
+    "mode": "mouse",
+    "openKey": "alt_m",
+    "searchKey": "alt_f",
+    "peekDelay": 500,
+    "toggleBy": "chip",
+    "spellcheck": true,
+    "autostart": false,
+    "hideTaskbar": true,
+    "anchor": 0.3,
+    "lastIndexId": "i1todo",
+    "darkMode": "dark",
+    "notifyMethod": "panel"
+  },
+  "indexes": [
+    {
+      "id": "i1todo",
+      "title": "할일",
+      "theme": 0,
+      "bg": "#FDF3C9",
+      "fg": "#2E2A1E",
+      "accent": "#E9C866",
+      "fontSize": 18,
+      "font": "system",
+      "opacity": 100,
+      "ratio": "3:4",
+      "mode": "peek",
+      "content": "<div class=\"ck done\" data-ck=\"1\"><input type=\"checkbox\" checked=\"\"><span class=\"ck-text\">보고서 제출</span></div><p>한글 본문 — 이모지 ✅</p>",
+      "images": [],
+      "hidden": false,
+      "reminders": []
+    },
+    {
+      "id": "i2rem1",
+      "title": "회의",
+      "theme": 2,
+      "bg": "#DCEEFB",
+      "fg": "#16324A",
+      "accent": "#8CC6EC",
+      "fontSize": 20,
+      "font": "malgun",
+      "opacity": 85,
+      "ratio": "4:3",
+      "mode": "ice",
+      "content": "<h2>주간 회의</h2><ul><li>안건 정리</li></ul>",
+      "images": [
+        {
+          "src": "data:image/png;base64,iVBORw0KGgo=",
+          "ratio": "16:9",
+          "scale": 120
+        }
+      ],
+      "hidden": false,
+      "reminders": [
+        {
+          "id": "r9a1b2",
+          "at": "2026-12-01T09:00",
+          "repeat": "weekly",
+          "note": "주간 회의 준비",
+          "enabled": true,
+          "lastFiredAt": "2026-11-24T09:00"
+        },
+        {
+          "id": "r3c4d5",
+          "at": "2026-12-24T18:00",
+          "repeat": "none",
+          "note": "",
+          "enabled": false,
+          "lastFiredAt": null
+        }
+      ]
+    },
+    {
+      "id": "i3hide",
+      "title": "보관",
+      "theme": 3,
+      "bg": "#E6F4EA",
+      "fg": "#1E3A28",
+      "accent": "#9BD3AE",
+      "fontSize": 16,
+      "font": "system",
+      "opacity": 70,
+      "ratio": "1:1",
+      "mode": "peek",
+      "content": "<p>숨긴 메모도 데이터는 그대로</p>",
+      "images": [],
+      "hidden": true,
+      "reminders": []
+    }
+  ],
+  "templates": [
+    { "id": "tpl1", "name": "할일", "content": "<p>기본</p>", "builtin": true },
+    { "id": "tmyown", "name": "일지", "content": "<p>{date} 일지</p>", "builtin": false }
+  ],
+  "snippets": [
+    { "id": "snip1", "name": "오늘 날짜", "text": "{date}", "builtin": true },
+    { "id": "smine", "name": "서명", "text": "— 김 대리", "builtin": false }
+  ],
+  "futureKey": { "keep": [1, 2, 3] }
+}

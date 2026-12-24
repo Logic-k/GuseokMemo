@@ -177,10 +177,10 @@
       "description": "Permission identifier",
       "oneOf": [
         {
-          "description": "Existing app commands (store, windows, shortcuts, QA log)\n#### This permission set includes:\n\n- `allow-load-store`\n- `allow-save-store`\n- `allow-get-data-dir`\n- `allow-set-data-dir`\n- `allow-set-autostart`\n- `allow-read-text-file`\n- `allow-open-data-dir`\n- `allow-write-text-file`\n- `allow-open-settings`\n- `allow-show-panel`\n- `allow-hide-panel`\n- `allow-show-search`\n- `allow-hide-search`\n- `allow-place-toast`\n- `allow-place-pick`\n- `allow-place-handles`\n- `allow-work-area`\n- `allow-monitors`\n- `allow-register-shortcuts`\n- `allow-qa-log`\n- `allow-qa-log-path`\n- `allow-window-ready`\n- `allow-save-conflict-copy`\n- `allow-quit-app`",
+          "description": "Existing app commands (store, windows, shortcuts, QA log)\n#### This permission set includes:\n\n- `allow-load-store`\n- `allow-save-store`\n- `allow-get-data-dir`\n- `allow-set-data-dir`\n- `allow-set-autostart`\n- `allow-read-text-file`\n- `allow-open-data-dir`\n- `allow-write-text-file`\n- `allow-open-settings`\n- `allow-show-panel`\n- `allow-hide-panel`\n- `allow-show-search`\n- `allow-hide-search`\n- `allow-place-toast`\n- `allow-place-pick`\n- `allow-place-handles`\n- `allow-work-area`\n- `allow-monitors`\n- `allow-register-shortcuts`\n- `allow-qa-log`\n- `allow-qa-log-path`\n- `allow-window-ready`\n- `allow-save-conflict-copy`\n- `allow-list-snapshots`\n- `allow-restore-snapshot`\n- `allow-restore-backup`\n- `allow-store-health`\n- `allow-start-fresh`\n- `allow-retention-policy`\n- `allow-diag-log`\n- `allow-diagnostics-text`\n- `allow-copy-diagnostics`\n- `allow-quit-app`",
           "type": "string",
           "const": "app-core",
-          "markdownDescription": "Existing app commands (store, windows, shortcuts, QA log)\n#### This permission set includes:\n\n- `allow-load-store`\n- `allow-save-store`\n- `allow-get-data-dir`\n- `allow-set-data-dir`\n- `allow-set-autostart`\n- `allow-read-text-file`\n- `allow-open-data-dir`\n- `allow-write-text-file`\n- `allow-open-settings`\n- `allow-show-panel`\n- `allow-hide-panel`\n- `allow-show-search`\n- `allow-hide-search`\n- `allow-place-toast`\n- `allow-place-pick`\n- `allow-place-handles`\n- `allow-work-area`\n- `allow-monitors`\n- `allow-register-shortcuts`\n- `allow-qa-log`\n- `allow-qa-log-path`\n- `allow-window-ready`\n- `allow-save-conflict-copy`\n- `allow-quit-app`"
+          "markdownDescription": "Existing app commands (store, windows, shortcuts, QA log)\n#### This permission set includes:\n\n- `allow-load-store`\n- `allow-save-store`\n- `allow-get-data-dir`\n- `allow-set-data-dir`\n- `allow-set-autostart`\n- `allow-read-text-file`\n- `allow-open-data-dir`\n- `allow-write-text-file`\n- `allow-open-settings`\n- `allow-show-panel`\n- `allow-hide-panel`\n- `allow-show-search`\n- `allow-hide-search`\n- `allow-place-toast`\n- `allow-place-pick`\n- `allow-place-handles`\n- `allow-work-area`\n- `allow-monitors`\n- `allow-register-shortcuts`\n- `allow-qa-log`\n- `allow-qa-log-path`\n- `allow-window-ready`\n- `allow-save-conflict-copy`\n- `allow-list-snapshots`\n- `allow-restore-snapshot`\n- `allow-restore-backup`\n- `allow-store-health`\n- `allow-start-fresh`\n- `allow-retention-policy`\n- `allow-diag-log`\n- `allow-diagnostics-text`\n- `allow-copy-diagnostics`\n- `allow-quit-app`"
         },
         {
           "description": "Enables the activate_license command without any pre-configured scope.",
@@ -189,10 +189,28 @@
           "markdownDescription": "Enables the activate_license command without any pre-configured scope."
         },
         {
+          "description": "Enables the copy_diagnostics command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-copy-diagnostics",
+          "markdownDescription": "Enables the copy_diagnostics command without any pre-configured scope."
+        },
+        {
           "description": "Enables the deactivate_license command without any pre-configured scope.",
           "type": "string",
           "const": "allow-deactivate-license",
           "markdownDescription": "Enables the deactivate_license command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the diag_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-diag-log",
+          "markdownDescription": "Enables the diag_log command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the diagnostics_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-diagnostics-text",
+          "markdownDescription": "Enables the diagnostics_text command without any pre-configured scope."
         },
         {
           "description": "Enables the get_data_dir command without any pre-configured scope.",
@@ -217,6 +235,12 @@
           "type": "string",
           "const": "allow-hide-search",
           "markdownDescription": "Enables the hide_search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the list_snapshots command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-list-snapshots",
+          "markdownDescription": "Enables the list_snapshots command without any pre-configured scope."
         },
         {
           "description": "Enables the load_store command without any pre-configured scope.",
@@ -291,6 +315,24 @@
           "markdownDescription": "Enables the register_shortcuts command without any pre-configured scope."
         },
         {
+          "description": "Enables the restore_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore-backup",
+          "markdownDescription": "Enables the restore_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the restore_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore-snapshot",
+          "markdownDescription": "Enables the restore_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the retention_policy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-retention-policy",
+          "markdownDescription": "Enables the retention_policy command without any pre-configured scope."
+        },
+        {
           "description": "Enables the save_conflict_copy command without any pre-configured scope.",
           "type": "string",
           "const": "allow-save-conflict-copy",
@@ -327,6 +369,18 @@
           "markdownDescription": "Enables the show_search command without any pre-configured scope."
         },
         {
+          "description": "Enables the start_fresh command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-fresh",
+          "markdownDescription": "Enables the start_fresh command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the store_health command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-store-health",
+          "markdownDescription": "Enables the store_health command without any pre-configured scope."
+        },
+        {
           "description": "Enables the window_ready command without any pre-configured scope.",
           "type": "string",
           "const": "allow-window-ready",
@@ -351,10 +405,28 @@
           "markdownDescription": "Denies the activate_license command without any pre-configured scope."
         },
         {
+          "description": "Denies the copy_diagnostics command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-copy-diagnostics",
+          "markdownDescription": "Denies the copy_diagnostics command without any pre-configured scope."
+        },
+        {
           "description": "Denies the deactivate_license command without any pre-configured scope.",
           "type": "string",
           "const": "deny-deactivate-license",
           "markdownDescription": "Denies the deactivate_license command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the diag_log command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-diag-log",
+          "markdownDescription": "Denies the diag_log command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the diagnostics_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-diagnostics-text",
+          "markdownDescription": "Denies the diagnostics_text command without any pre-configured scope."
         },
         {
           "description": "Denies the get_data_dir command without any pre-configured scope.",
@@ -379,6 +451,12 @@
           "type": "string",
           "const": "deny-hide-search",
           "markdownDescription": "Denies the hide_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the list_snapshots command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-list-snapshots",
+          "markdownDescription": "Denies the list_snapshots command without any pre-configured scope."
         },
         {
           "description": "Denies the load_store command without any pre-configured scope.",
@@ -453,6 +531,24 @@
           "markdownDescription": "Denies the register_shortcuts command without any pre-configured scope."
         },
         {
+          "description": "Denies the restore_backup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore-backup",
+          "markdownDescription": "Denies the restore_backup command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restore_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore-snapshot",
+          "markdownDescription": "Denies the restore_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the retention_policy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-retention-policy",
+          "markdownDescription": "Denies the retention_policy command without any pre-configured scope."
+        },
+        {
           "description": "Denies the save_conflict_copy command without any pre-configured scope.",
           "type": "string",
           "const": "deny-save-conflict-copy",
@@ -487,6 +583,18 @@
           "type": "string",
           "const": "deny-show-search",
           "markdownDescription": "Denies the show_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_fresh command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-fresh",
+          "markdownDescription": "Denies the start_fresh command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the store_health command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-store-health",
+          "markdownDescription": "Denies the store_health command without any pre-configured scope."
         },
         {
           "description": "Denies the window_ready command without any pre-configured scope.",

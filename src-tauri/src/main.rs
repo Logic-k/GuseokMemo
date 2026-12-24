@@ -1,7 +1,10 @@
 #![windows_subsystem = "windows"]
 
+mod diag;
 mod license;
+mod retention;
 mod scheduler;
+mod snapshot;
 mod store_io;
 mod win32;
 mod windows;
@@ -12,7 +15,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const READY_HANDLES: u8 = 1 << 0;
 const READY_PANEL: u8 = 1 << 1;
@@ -82,6 +85,13 @@ fn quit_app(app: AppHandle) {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    // 진단 로그는 Tauri가 서기 전부터 — 플러그인 초기화·setup 실패의 panic도 남긴다.
+    // setup에서 app_log_dir로 확정한다(같은 규칙이라 보통 같은 폴더).
+    if let Some(dir) = diag::early_log_dir(&context.config().identifier) {
+        diag::init(dir);
+    }
+    diag::install_panic_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == "--demo-index") {
@@ -123,13 +133,53 @@ fn main() {
             license::get_entitlements,
             license::activate_license,
             license::deactivate_license,
+            snapshot::list_snapshots,
+            snapshot::restore_snapshot,
+            snapshot::restore_backup,
+            store_io::store_health,
+            store_io::start_fresh,
+            retention::retention_policy,
+            diag::diag_log,
+            diag::diagnostics_text,
+            diag::copy_diagnostics,
             quit_app
         ])
         .setup(|app| {
             let handle = app.handle().clone();
-            // L-7 — 창의 JS가 store.json을 쓰기 전에 첫 실행 여부를 판정한다
-            // (기존 v0.3.x store가 있으면 legacy 기록).
+            if let Ok(dir) = app.path().app_log_dir() {
+                diag::init(dir);
+            }
+            diag::info(
+                "startup",
+                &format!(
+                    "v{} {} · {}",
+                    app.package_info().version,
+                    app.config().identifier,
+                    win32::windows_version()
+                ),
+            );
+            // T-1 — 창이 뜨기 전에 store.json 손상을 검사한다. 손상본은 store.corrupt-*로
+            // 보관하고 .bak → 스냅샷 순으로 복구하며, 복구할 곳이 없으면 저장을 막는다
+            // (결과는 store_health로 JS가 알린다). 아래 스케줄 초기화·시작 스냅샷은
+            // 복구된 파일을 읽는다.
+            store_io::recover_store_on_boot(&handle);
+            // L-7 — 창의 JS가 store.json을 쓰기 전에 첫 실행 여부를 판정한다(라이선스 도입 전
+            // store가 있으면 legacy 기록). 손상본을 복구한 뒤라야 기존 사용자를 놓치지 않는다.
             license::ensure_first_run(&handle);
+            // 스냅샷 — 창이 뜨기 전(아직 아무 창도 저장하지 않은) 디스크 상태를 시작
+            // 스냅샷으로 남기고, 이후 하루 1회는 detached 스레드가 맡는다.
+            snapshot::take_snapshot(&handle, "startup");
+            {
+                let snap_app = handle.clone();
+                std::thread::spawn(move || snapshot::snapshot_loop(snap_app));
+            }
+            // debug 빌드 전용 QA 탐침 — 이름 붙은 스레드에서 panic을 일으켜 panic hook →
+            // 회전 로그 경로를 격리 후보 앱에서 확인한다(release는 panic=abort라 제외).
+            if cfg!(debug_assertions) && std::env::args().any(|a| a == "--qa-panic") {
+                let _ = std::thread::Builder::new()
+                    .name("qa-panic".into())
+                    .spawn(|| panic!("qa-panic probe"));
+            }
             let demo = std::env::args().any(|a| a == "--demo");
             let selftest = std::env::args().any(|a| a == "--selftest");
             let demo_settings = std::env::args().any(|a| a == "--demo-settings");
@@ -343,7 +393,7 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 

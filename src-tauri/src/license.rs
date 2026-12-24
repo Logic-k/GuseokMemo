@@ -9,7 +9,7 @@
 //! 저장 폴더 지정(TD-05)으로 동기화 폴더에 옮겨질 수 있는데, 키가 그 파일에 있으면
 //! 폴더 동기화만으로 다른 PC에 퍼진다. 앱 데이터 루트는 이동 대상이 아니다.
 //!
-//! L-7 — license.json이 아직 없는 첫 실행에 v0.3.x store.json(인덱스 데이터 있음)이
+//! L-7 — license.json이 아직 없는 첫 실행에 라이선스 도입 전(v0.4.x 이하) store.json(인덱스 데이터 있음)이
 //! 있으면 `legacy` 권한을 로컬에 기록한다. 위조 가능성은 받아들인다(REPORT §3.2).
 
 use data_encoding::{BASE32_NOPAD, HEXLOWER};
@@ -36,8 +36,9 @@ const MAX_KEY_TEXT: usize = MAX_KEY_CHARS * 2 + 64;
 const PUBLIC_KEY_HEX: &str = "f1074535cc9e1360b46f1c8816ff6de7d7a82cd46d954dd568ebf79c29dcde36";
 const LICENSE_FILE: &str = "license.json";
 const LICENSE_FILE_SCHEMA: u32 = 1;
-/// v0.3.x store.json 스키마 상한 — 이보다 새 store는 legacy 판정 대상이 아니다.
-const LEGACY_STORE_MAX_VERSION: u64 = 2;
+/// 라이선스 도입 전 마지막 릴리스(v0.4.0)의 store.json 스키마 — 이보다 새 store는 legacy 판정
+/// 대상이 아니다.
+const LEGACY_STORE_MAX_VERSION: u64 = 3;
 pub const ENTITLEMENTS_EVENT: &str = "guseok://entitlements";
 
 /// 서명된 payload. `ref`는 주문 ID(`o:`) 또는 이메일 해시(`e:` + sha256 hex)이며
@@ -284,7 +285,7 @@ fn write_file(p: &Path, f: &LicenseFile) -> Result<(), String> {
     })
 }
 
-/// L-7 — v0.3.x 사용자 판정: 스키마 v2 이하이고 인덱스 데이터가 있는 store.json.
+/// L-7 — 기존 사용자 판정: 스키마 v3(v0.4.0) 이하이고 인덱스 데이터가 있는 store.json.
 pub fn looks_like_legacy_store(raw: &str) -> bool {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
         return false;
@@ -313,7 +314,7 @@ fn ensure_first_run_in(dir: &Path, store_raw: &str) -> Result<bool, String> {
         first_seen_at: Some(now),
         legacy: looks_like_legacy_store(store_raw).then(|| LegacyGrant {
             granted_at: now,
-            reason: "v0.3 store".into(),
+            reason: "pre-license store".into(),
         }),
         ..Default::default()
     };
@@ -323,6 +324,12 @@ fn ensure_first_run_in(dir: &Path, store_raw: &str) -> Result<bool, String> {
 
 /// 부팅 시(창의 JS가 store를 쓰기 전에) 호출한다.
 pub fn ensure_first_run(app: &AppHandle) {
+    // 손상 store를 아직 복구하지 못했으면 판정을 미룬다 — 지금 기록하면 나중에 복원해도
+    // 기존 사용자가 영구히 Free로 남는다. 복원·새로 시작 뒤의 다음 부팅에서 판정한다.
+    if crate::store_io::store_blocked() {
+        crate::qa_write("license first-run deferred :: store blocked");
+        return;
+    }
     let Ok(dir) = app.path().app_data_dir() else {
         return;
     };
@@ -765,8 +772,11 @@ mod tests {
         ));
         assert!(looks_like_legacy_store(r#"{"indexes":[{"id":"a"}]}"#)); // v1(버전 키 없음)
         assert!(!looks_like_legacy_store(r#"{"version":2,"indexes":[]}"#));
+        assert!(looks_like_legacy_store(
+            r#"{"version":3,"indexes":[{"id":"a"}],"trash":[]}"# // v0.4.0
+        ));
         assert!(!looks_like_legacy_store(
-            r#"{"version":3,"indexes":[{"id":"a"}]}"#
+            r#"{"version":4,"indexes":[{"id":"a"}]}"#
         ));
         assert!(!looks_like_legacy_store(""));
         assert!(!looks_like_legacy_store("{broken"));

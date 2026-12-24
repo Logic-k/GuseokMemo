@@ -32,7 +32,7 @@ export const LIMITS = Object.freeze({
     snapshotsDaily: 14,
     trashDays: 90,
   }),
-  // L-7 — v0.3.x 설치본: 지금 쓰는 기능을 그대로 유지(인덱스 10·이미지 5·반복·무제한·폴더).
+  // L-7 — 라이선스 도입 전(v0.4.x 이하) 설치본: 지금 쓰는 기능을 그대로 유지(인덱스 10·이미지 5·반복·무제한·폴더).
   legacy: Object.freeze({
     maxIndexes: 10,
     maxImages: 5,

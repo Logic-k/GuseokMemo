@@ -29,6 +29,7 @@ jobs:
       - run: npm ci
 
       # 라이선스 발급 도구(tools/license) — 개인 키 경로 가드·발급/검증 왕복
+      # store.json 마이그레이션 fixture 테스트(구버전 store → 현재 스키마 무손실)
       - run: npm test
 
       # tauri::generate_context!가 컴파일 타임에 dist/를 평가하므로 Rust 게이트 전에 선행 필수
