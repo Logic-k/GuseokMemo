@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-place-toast"
+description = "Enables the place_toast command without any pre-configured scope."
+commands.allow = ["place_toast"]
+
+[[permission]]
+identifier = "deny-place-toast"
+description = "Denies the place_toast command without any pre-configured scope."
+commands.deny = ["place_toast"]

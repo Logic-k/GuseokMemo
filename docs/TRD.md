@@ -205,7 +205,7 @@ inputs: docs/PRD.md, research/guseok-memo-roadmap.md, research/raw/q01..q04.md
   폴더의 스냅샷은 그 자리에 남는다(충돌본과 같은 콜드 백업).
 - **휴지통**(store.js, `SCHEMA_VERSION` 3): 인덱스 삭제 = 최상위 `trash[]`로 이동
   (`{ id, deletedAt(UTC ISO), index }`). 로드(migrate) 시 보관 일수(기본 30) 지난 항목을
-  정리하고 상주 창(handles)이 그 결과를 저장한다. 복원은 10개 한도 검사. v2 앱은 미래 버전
+  정리하고 상주 창(handles)이 그 결과를 저장한다. 복원은 플랜의 인덱스 한도 검사(`entitlements.js`). v2 앱은 미래 버전
   파일의 미지 키를 spread로 보존하므로 다운그레이드해도 `trash`가 사라지지 않는다(TD-10).
 - **보존 정책 단일 정의**: `retention.rs`(`snapshotKeep`·`trashDays`) — JS는 `retention_policy`
   로 읽고, 못 읽으면 휴지통 기한 정리를 하지 않는다. license 노드가 Free/Pro 값을 여기에 연결한다.

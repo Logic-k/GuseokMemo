@@ -10,7 +10,8 @@ globalThis.window = {
   __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "node-test" } } },
   addEventListener() {},
 };
-const { migrate, normalizeTrash, SCHEMA_VERSION, state, trashIndex, restoreFromTrash, MAX_INDEXES } = await import("../src/store.js");
+const { migrate, normalizeTrash, SCHEMA_VERSION, state, trashIndex, restoreFromTrash } = await import("../src/store.js");
+const { currentLimits } = await import("../src/entitlements.js");
 
 const fixture = (name) =>
   JSON.parse(readFileSync(new URL(`../plan_setup/fixtures/${name}`, import.meta.url), "utf8"));
@@ -143,10 +144,11 @@ test("restore appends, keeps data, and renames an id that is already taken", () 
 });
 
 test("restore is refused at the index limit and the entry stays", () => {
-  seed(Array.from({ length: MAX_INDEXES }, (_, i) => ({ id: "f" + i })));
+  const max = currentLimits().maxIndexes;
+  seed(Array.from({ length: max }, (_, i) => ({ id: "f" + i })));
   const entry = trashIndex("f0", NOW);
   state.indexes.push({ id: "refill", title: "r", content: "", images: [], hidden: false });
-  assert.equal(state.indexes.length, MAX_INDEXES);
+  assert.equal(state.indexes.length, max);
   assert.deepStrictEqual(restoreFromTrash(entry.id), { ok: false, reason: "full" });
   assert.equal(state.trash.length, 1);
 });

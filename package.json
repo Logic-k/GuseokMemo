@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test \"tests/*.test.mjs\"",
+    "test": "node --test tools/license/license.test.mjs \"tests/*.test.mjs\"",
     "tauri": "tauri"
   },
   "devDependencies": {

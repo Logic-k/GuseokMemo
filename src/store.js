@@ -3,9 +3,11 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { THEMES } from "./themes.js";
 import { logError } from "./diag.js";
+import { canAddIndex, currentPlan } from "./entitlements.js";
 
 export const APP_NAME = "구석메모";
-export const MAX_INDEXES = 10;
+// 인덱스 수 한도는 src/entitlements.js의 limits(plan)이 "추가"에만 적용한다(L-1/L-2).
+// 데이터 계층에는 상한이 없다 — migrate는 어떤 플랜에서도 인덱스를 잘라 내지 않는다.
 // store.json 스키마 버전 — TD-03: 기존 `version` 키 재사용, migrate()의 단계 연쇄 대상.
 // v3 — 최상위 trash[] (삭제한 인덱스 보관).
 export const SCHEMA_VERSION = 3;
@@ -234,7 +236,8 @@ export function migrate(raw, opts = {}) {
   s.common = { ...base.common, ...(raw && raw.common ? raw.common : {}) };
   if (!Array.isArray(s.indexes) || s.indexes.length === 0) s.indexes = base.indexes;
   const seen = new Set();
-  s.indexes = s.indexes.slice(0, MAX_INDEXES).map((it, i) => {
+  // L-1 — 한도를 넘은 인덱스도 그대로 보존한다(Pro 해제·키 무효·외부 편집 후에도 데이터 삭제 없음).
+  s.indexes = s.indexes.map((it, i) => {
     const merged = normalizeIndex(it, i + 1);
     if (!merged.id || seen.has(merged.id)) merged.id = uid();
     seen.add(merged.id);
@@ -475,13 +478,14 @@ export function trashIndex(id, now = Date.now()) {
   return entry;
 }
 
-// 휴지통 → 인덱스 목록 끝으로 복원. 10개 한도면 거절(reason "full") — 호출자가 안내한다.
+// 휴지통 → 인덱스 목록 끝으로 복원. 복원도 "추가"라 플랜 한도(L-1)에 닿으면 거절한다
+// (reason "full", 항목은 휴지통에 그대로) — 호출자가 안내한다.
 // 같은 id가 이미 있으면(스냅샷 복원 등으로 되살아난 경우) 새 id를 준다. 저장은 호출자가 한다.
 export function restoreFromTrash(entryId) {
   const list = Array.isArray(state.trash) ? state.trash : [];
   const at = list.findIndex((e) => e && e.id === entryId);
   if (at < 0) return { ok: false, reason: "missing" };
-  if (state.indexes.length >= MAX_INDEXES) return { ok: false, reason: "full" };
+  if (!canAddIndex(state.indexes.length, currentPlan())) return { ok: false, reason: "full" };
   const [entry] = list.splice(at, 1);
   const idx = normalizeIndex(entry.index, state.indexes.length + 1);
   if (!idx.id || state.indexes.some((i) => i.id === idx.id)) idx.id = uid();

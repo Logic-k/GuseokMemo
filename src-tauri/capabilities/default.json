@@ -4,6 +4,7 @@
   "description": "Panel, settings and search capabilities",
   "windows": ["handles", "panel", "settings", "search"],
   "permissions": [
+    "app-core",
     "core:default",
     "core:window:allow-set-size",
     "core:window:allow-set-position",

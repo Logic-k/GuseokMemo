@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod diag;
+mod license;
 mod retention;
 mod scheduler;
 mod snapshot;
@@ -129,6 +130,9 @@ fn main() {
             qa_log_path,
             window_ready,
             store_io::save_conflict_copy,
+            license::get_entitlements,
+            license::activate_license,
+            license::deactivate_license,
             snapshot::list_snapshots,
             snapshot::restore_snapshot,
             snapshot::restore_backup,
@@ -159,6 +163,9 @@ fn main() {
             // (결과는 store_health로 JS가 알린다). 아래 스케줄 초기화·시작 스냅샷은
             // 복구된 파일을 읽는다.
             store_io::recover_store_on_boot(&handle);
+            // L-7 — 창의 JS가 store.json을 쓰기 전에 첫 실행 여부를 판정한다(라이선스 도입 전
+            // store가 있으면 legacy 기록). 손상본을 복구한 뒤라야 기존 사용자를 놓치지 않는다.
+            license::ensure_first_run(&handle);
             // 스냅샷 — 창이 뜨기 전(아직 아무 창도 저장하지 않은) 디스크 상태를 시작
             // 스냅샷으로 남기고, 이후 하루 1회는 detached 스레드가 맡는다.
             snapshot::take_snapshot(&handle, "startup");

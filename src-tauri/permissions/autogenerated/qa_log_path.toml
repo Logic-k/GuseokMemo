@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-qa-log-path"
+description = "Enables the qa_log_path command without any pre-configured scope."
+commands.allow = ["qa_log_path"]
+
+[[permission]]
+identifier = "deny-qa-log-path"
+description = "Denies the qa_log_path command without any pre-configured scope."
+commands.deny = ["qa_log_path"]

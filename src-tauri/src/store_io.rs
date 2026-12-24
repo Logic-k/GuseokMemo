@@ -277,6 +277,11 @@ pub(crate) fn recover_store_on_boot(app: &AppHandle) {
     *lock_health() = h;
 }
 
+/// 부팅 복구가 실패해 저장이 막혀 있는가 — 첫 실행 판정(license)이 손상본을 보고 결론내지 않게.
+pub(crate) fn store_blocked() -> bool {
+    lock_health().status == "blocked"
+}
+
 /// 차단 재평가 — blocked인데 store.json이 그 사이 손상 상태를 벗어났으면(외부 수정·스냅샷
 /// 복원·삭제) 차단을 푼다. 반환: 지금도 저장을 막아야 하면 true.
 fn reevaluate_block(h: &mut StoreHealth, p: &Path) -> bool {
@@ -612,12 +617,25 @@ pub fn get_data_dir(app: AppHandle) -> Result<DataDirInfo, String> {
     Ok(data_dir_info(&dir))
 }
 
+/// §4 — 새 폴더 지정은 Pro·legacy 권한. 기본값 복귀(None)는 누구나 가능하고,
+/// 이미 지정된 폴더는 권한이 바뀌어도 계속 쓰인다(데이터를 가두지 않는다).
+fn data_dir_change_allowed(path: Option<&str>, custom_data_dir: bool) -> Result<(), String> {
+    if path.is_some() && !custom_data_dir {
+        return Err("저장 폴더 지정은 Pro 기능이에요".into());
+    }
+    Ok(())
+}
+
 /// 저장 폴더 지정/해제 — Some(dir): 존재·쓰기 확인 → 기존 store.json 복사·검증 →
 /// 포인터 갱신. None: 포인터 해제 후 기본 경로로 복귀(마찬가지로 복사 후 전환).
 /// 미존재·쓰기 불가·복사 실패는 Err — 기존 경로·데이터는 그대로 유지된다.
 #[tauri::command]
 pub fn set_data_dir(app: AppHandle, path: Option<String>) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    data_dir_change_allowed(
+        path.as_deref(),
+        crate::license::current(&app).custom_data_dir,
+    )?;
     let info = match set_data_dir_impl(&dir, path.as_deref()) {
         Ok(i) => i,
         Err(e) => {
@@ -949,6 +967,14 @@ pub fn save_conflict_copy(app: AppHandle, json: String) -> Result<String, String
 mod tests {
     use super::*;
     use std::time::UNIX_EPOCH;
+
+    #[test]
+    fn data_dir_change_gated_by_plan_but_reset_always_allowed() {
+        assert!(data_dir_change_allowed(Some("D:/sync"), false).is_err());
+        assert!(data_dir_change_allowed(Some("D:/sync"), true).is_ok());
+        assert!(data_dir_change_allowed(None, false).is_ok());
+        assert!(data_dir_change_allowed(None, true).is_ok());
+    }
 
     #[test]
     fn rename_retry_succeeds_on_first_attempt() {

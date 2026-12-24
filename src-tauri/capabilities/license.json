@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "license",
+  "description": "L-4 — 권한 조회는 한도를 적용하는 창(handles·panel·settings)만, 키 활성화·해제는 설정 창만",
+  "windows": ["handles", "panel", "settings"],
+  "permissions": ["allow-get-entitlements"]
+}

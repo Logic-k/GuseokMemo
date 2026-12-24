@@ -4,7 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { state, initStore, saveStore, flushPendingSave, defaultIndex, applyTheme, migrate, MAX_INDEXES, setIndexHidden, defaultTemplate, defaultSnippet, trashIndex, restoreFromTrash, trashDaysLeft, retentionPolicy } from "./store.js";
+import { state, initStore, saveStore, flushPendingSave, defaultIndex, applyTheme, migrate, setIndexHidden, defaultTemplate, defaultSnippet, trashIndex, restoreFromTrash, trashDaysLeft, retentionPolicy } from "./store.js";
 import { logError } from "./diag.js";
 import { insertSnippet } from "./templates.js";
 import { THEMES, RATIOS, FONTS } from "./themes.js";
@@ -20,6 +20,21 @@ import {
   toLocalIso,
 } from "./reminders.js";
 import { DARK_MODES, applyDarkMode, bindDarkMode } from "./darkmode.js";
+import {
+  LIMITS,
+  PLAN_LABEL,
+  limits,
+  entitlements,
+  currentPlan,
+  initEntitlements,
+  onEntitlements,
+  activateLicense,
+  deactivateLicense,
+  canAddIndex,
+  canAddUserItem,
+  repeatAllowed,
+  upsellText,
+} from "./entitlements.js";
 
 const win = getCurrentWindow();
 const tabsEl = document.getElementById("tabs");
@@ -36,6 +51,12 @@ let appVersion = "";
 let lastExternalReload = null;
 let storageError = "";
 let storageSeq = 0;
+// L-6 — 라이선스 탭: 어떤 한도에 닿아 이 탭으로 왔는지(upsell 문구용), 입력 중 키,
+// 오류 문구, 해제 2단계 확인 시각.
+let licenseHit = null;
+let licenseDraft = "";
+let licenseError = "";
+let deactivateArmed = 0;
 
 // R-07/D-5 — 인덱스 숨김 토글 눈 아이콘 (탭 행·인덱스 페이지 공용).
 const EYE_ON =
@@ -254,10 +275,25 @@ function renderTabs() {
     tabsEl.appendChild(cell);
   });
 
-  if (state.indexes.length < MAX_INDEXES) {
+  // L-1 — 한도는 "추가"만 막는다. Pro가 아닌 플랜이 한도에 닿으면 + 자리에 잠금 버튼을
+  // 두어 라이선스 탭으로 안내하고, Pro 상한(20)에서는 숨긴다.
+  if (!canAddIndex(state.indexes.length, currentPlan()) && currentPlan() !== "pro") {
+    const lock = el("button", "tab-add locked", "+");
+    lock.id = "indexAddLocked";
+    lock.title = upsellText("indexes", currentPlan());
+    lock.onclick = () => {
+      licenseHit = "indexes";
+      tab = "license";
+      render();
+    };
+    tabsEl.appendChild(lock);
+  }
+  if (canAddIndex(state.indexes.length, currentPlan())) {
     const add = el("button", "tab-add", "+");
+    add.id = "indexAdd";
     add.title = "인덱스 추가";
     add.onclick = async () => {
+      if (!canAddIndex(state.indexes.length, currentPlan())) return;
       const n = state.indexes.length + 1;
       const fresh = defaultIndex(n);
       fresh.theme = (n - 1) % THEMES.length;
@@ -280,6 +316,19 @@ function renderTabs() {
     render();
   };
   tabsEl.appendChild(stTab);
+
+  // L-6 — 라이선스 탭(키 입력·상태·해제).
+  const licTab = el("button", "tab" + (tab === "license" ? " on" : ""), "");
+  licTab.id = "licenseTab";
+  licTab.innerHTML =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/></svg>' +
+    "<span>라이선스</span>";
+  licTab.onclick = () => {
+    licenseHit = null;
+    tab = "license";
+    render();
+  };
+  tabsEl.appendChild(licTab);
 }
 
 /* ---------------- common ---------------- */
@@ -643,6 +692,15 @@ function renderReminders() {
     () => {}
   );
   repSel.id = "remAddRepeat";
+  // §4 — 반복 리마인더는 플랜 권한. 막힌 옵션은 (Pro) 표시, 기존 반복 리마인더는 그대로 둔다.
+  if (!repeatAllowed(currentPlan(), "daily")) {
+    for (const o of repSel.options) {
+      if (o.value === "none") continue;
+      o.disabled = true;
+      o.textContent += " (Pro)";
+    }
+    repSel.title = upsellText("repeat", currentPlan());
+  }
   const addBtn = el("button", "btn primary", "+ 리마인더 추가");
   addBtn.id = "remAddBtn";
   addBtn.onclick = async () => {
@@ -650,6 +708,10 @@ function renderReminders() {
     const at = atInput.value;
     if (!at) {
       status("알림 시각을 골라주세요");
+      return;
+    }
+    if (!repeatAllowed(currentPlan(), repSel.value)) {
+      status(upsellText("repeat", currentPlan()));
       return;
     }
     const r = await setReminder(indexId, { at, repeat: repSel.value });
@@ -792,7 +854,19 @@ function tplAddRow(kind) {
   body.id = kind === "templates" ? "tplAddBody" : "snipAddText";
   const add = el("button", "btn primary", "+ 추가");
   add.id = kind === "templates" ? "tplAddBtn" : "snipAddBtn";
+  // §4 — 사용자 정의 템플릿·스니펫 수는 플랜 한도(기본 제공분 제외). 넘은 기존 항목은 그대로.
+  const allowed = canAddUserItem(kind, state[kind], currentPlan());
+  if (!allowed) {
+    add.disabled = true;
+    name.disabled = true;
+    body.disabled = true;
+    add.title = upsellText(kind, currentPlan());
+  }
   add.onclick = async () => {
+    if (!canAddUserItem(kind, state[kind], currentPlan())) {
+      status(upsellText(kind, currentPlan()));
+      return;
+    }
     const nm = name.value.trim();
     const tx = body.value;
     if (!nm || !tx.trim()) {
@@ -809,6 +883,13 @@ function tplAddRow(kind) {
     render();
   };
   wrap.append(name, body, add);
+  if (!allowed) {
+    const box = el("div");
+    const note = el("div", "lic-upsell", upsellText(kind, currentPlan()));
+    note.id = kind === "templates" ? "tplLimitNote" : "snipLimitNote";
+    box.append(wrap, note);
+    return box;
+  }
   return wrap;
 }
 
@@ -930,6 +1011,12 @@ async function renderStorage() {
     if (!picked) return; // 취소 — 아무것도 바꾸지 않는다
     await applyDataDir(typeof picked === "string" ? picked : picked.path);
   };
+  // §4 — 새 폴더 지정은 Pro·legacy. 기본값 복귀는 언제나 가능(이미 지정된 폴더도 계속 동작).
+  const dirAllowed = limits(currentPlan()).customDataDir;
+  if (!dirAllowed) {
+    changeBtn.disabled = true;
+    changeBtn.title = upsellText("dataDir", currentPlan());
+  }
   const resetBtn = el("button", "btn", "기본값으로 되돌리기");
   resetBtn.id = "storageReset";
   // 이미 기본이고 지정도 없으면 누를 필요가 없다 — 폴백(지정 남아있음)이면 포인터를
@@ -938,7 +1025,9 @@ async function renderStorage() {
   resetBtn.onclick = () => applyDataDir(null);
   const chgCtrl = el("div", "row-ctrl");
   chgCtrl.append(changeBtn, resetBtn);
-  bodyEl.appendChild(row("폴더 지정", "다른 폴더(동기화 폴더 포함)에 저장합니다.", chgCtrl));
+  bodyEl.appendChild(
+    row("폴더 지정", dirAllowed ? "다른 폴더(동기화 폴더 포함)에 저장합니다." : upsellText("dataDir", currentPlan()), chgCtrl)
+  );
 
   // 쓰기 불가·미존재 경로 선택 시 — 코어가 Err를 반환하고 기존 경로를 유지한다.
   const errLine = el("div", "store-err", storageError);
@@ -1089,16 +1178,22 @@ function renderSnapshots(snaps) {
   bodyEl.appendChild(list);
 }
 
-// 휴지통 (c2) — 삭제한 인덱스를 최근 삭제 순으로. 10개 한도면 복원을 거절하고 안내한다.
+// 한도에 닿아 휴지통에서 복원할 수 없을 때의 안내 — 한도를 넘겨 쓰던 플랜이면 지울 개수도 맞춘다.
+function trashFullText() {
+  const max = limits(currentPlan()).maxIndexes;
+  const n = state.indexes.length;
+  return `메모가 ${n}개예요(한도 ${max}개) — 복원하려면 먼저 메모 ${n - max + 1}개를 삭제하세요.`;
+}
+
+// 휴지통 (c2) — 삭제한 인덱스를 최근 삭제 순으로. 플랜 한도에 닿아 있으면 복원을 거절하고 안내한다.
 function renderTrash() {
   const trash = [...(Array.isArray(state.trash) ? state.trash : [])].sort(
     (a, b) => (Date.parse(b.deletedAt) || 0) - (Date.parse(a.deletedAt) || 0)
   );
   bodyEl.appendChild(el("div", "section-title", `휴지통 ${trash.length ? `(${trash.length})` : ""}`));
   bodyEl.appendChild(el("p", "store-note", `삭제한 메모는 ${trashWithin()} 여기서 되살릴 수 있고, 그 뒤에는 영구 삭제됩니다.`));
-  const full = state.indexes.length >= MAX_INDEXES;
-  if (trash.length && full) {
-    bodyEl.appendChild(el("div", "store-err", `메모가 ${MAX_INDEXES}개로 가득 차 있어요 — 복원하려면 먼저 메모 하나를 삭제하세요.`));
+  if (trash.length && !canAddIndex(state.indexes.length, currentPlan())) {
+    bodyEl.appendChild(el("div", "store-err", trashFullText()));
   }
   const list = el("div");
   list.id = "trashList";
@@ -1112,7 +1207,7 @@ function renderTrash() {
     btn.onclick = async () => {
       const r = restoreFromTrash(entry.id);
       if (!r.ok) {
-        status(r.reason === "full" ? `메모가 ${MAX_INDEXES}개로 가득 차 복원할 수 없어요 · 먼저 하나를 삭제하세요` : "이미 복원했거나 없는 항목이에요");
+        status(r.reason === "full" ? trashFullText() : "이미 복원했거나 없는 항목이에요");
         render();
         return;
       }
@@ -1142,6 +1237,144 @@ function renderDiagnostics() {
       "진단 정보 복사",
       "앱 버전·Windows 버전·저장 폴더 경로·최근 로그 100줄을 클립보드에 복사합니다. 메모 내용과 사용자 이름은 들어가지 않고, 어디로도 전송되지 않습니다.",
       btn
+    )
+  );
+}
+
+/* ---------------- 라이선스 (L-6) ---------------- */
+
+function fmtActivated(secs) {
+  if (!secs) return "";
+  return new Date(secs * 1000).toLocaleDateString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
+// 플랜별 한도 요약 한 줄 — 무제한은 "무제한", 불가는 "—".
+function limitsLine(l) {
+  const n = (v) => (v === Infinity ? "무제한" : String(v));
+  return [
+    `인덱스 ${l.maxIndexes}개`,
+    `이미지 메모당 ${l.maxImages}장`,
+    `반복 리마인더 ${l.repeatReminders ? "가능" : "—"}`,
+    `사용자 템플릿·스니펫 ${n(l.maxUserTemplates)}`,
+    `저장 폴더 지정 ${l.customDataDir ? "가능" : "—"}`,
+  ].join(" · ");
+}
+
+function renderLicense() {
+  bodyEl.innerHTML = "";
+  const e = entitlements();
+  const plan = currentPlan();
+  bodyEl.appendChild(
+    el(
+      "p",
+      "hint-top",
+      "라이선스 키는 인터넷 연결 없이 이 PC에서 확인합니다. 키와 상태는 메모 저장 폴더와 따로 보관돼 폴더 동기화로 다른 PC에 퍼지지 않습니다."
+    )
+  );
+
+  bodyEl.appendChild(el("div", "section-title", "현재 플랜"));
+  const badge = el("span", "rem-badge", PLAN_LABEL[plan] || plan);
+  badge.id = "licensePlan";
+  badge.dataset.plan = plan;
+  const planNote =
+    e.source === "key"
+      ? `라이선스 키로 활성화됨${e.activated_at ? " · " + fmtActivated(e.activated_at) : ""}`
+      : e.source === "legacy"
+        ? "라이선스 도입 전(v0.4 이하)부터 쓰던 PC — 지금 쓰는 기능을 그대로 유지합니다."
+        : "무료 플랜입니다.";
+  bodyEl.appendChild(row("플랜", planNote, badge));
+  if (e.source === "key") {
+    const info = el("span", "lic-info", `발급일 ${e.issued || "-"} · PC ${e.seats || "-"}대까지 · 키 …${e.key_hint || ""}`);
+    info.id = "licenseInfo";
+    bodyEl.appendChild(row("키 정보", e.max_major != null ? `v${e.max_major}.x 업데이트 포함` : "", info));
+  }
+  const lim = el("div", "row-note", limitsLine(limits(plan)));
+  lim.id = "licenseLimits";
+  bodyEl.appendChild(lim);
+  if (e.key_error) {
+    const err = el("div", "store-err", "저장된 키를 쓸 수 없어요 · " + e.key_error);
+    err.id = "licenseKeyError";
+    bodyEl.appendChild(err);
+  }
+
+  // 한도에 닿아 들어온 경우에만 Pro 안내를 보인다(상시 노출 없음).
+  if (licenseHit && plan !== "pro") {
+    const up = el("div", "lic-upsell", upsellText(licenseHit, plan) + " — Pro: " + limitsLine(LIMITS.pro));
+    up.id = "licenseUpsell";
+    bodyEl.appendChild(up);
+  }
+
+  bodyEl.appendChild(el("div", "section-title", e.source === "key" ? "다른 키로 바꾸기" : "라이선스 키 입력"));
+  const ta = el("textarea", "lic-key");
+  ta.id = "licenseKey";
+  ta.rows = 3;
+  ta.spellcheck = false;
+  ta.placeholder = "GSM1-로 시작하는 키 전체를 붙여 넣으세요";
+  ta.value = licenseDraft;
+  ta.addEventListener("input", () => (licenseDraft = ta.value));
+  bodyEl.appendChild(ta);
+  const act = el("button", "btn primary", "활성화");
+  act.id = "licenseActivate";
+  act.onclick = async () => {
+    const key = ta.value.trim();
+    if (!key) {
+      licenseError = "키를 붙여 넣어 주세요";
+      render();
+      return;
+    }
+    act.disabled = true;
+    try {
+      const r = await activateLicense(key);
+      licenseDraft = "";
+      licenseError = "";
+      licenseHit = null;
+      status(`${PLAN_LABEL[r.plan] || r.plan} 라이선스를 활성화했어요`);
+    } catch (err) {
+      licenseError = String(err && err.message ? err.message : err);
+    }
+    render();
+  };
+  const actWrap = el("div", "row-ctrl");
+  actWrap.appendChild(act);
+  if (e.source === "key") {
+    // 해제는 2단계(4초 안에 한 번 더) — 브라우저 confirm 대화상자를 쓰지 않는다.
+    const armed = Date.now() - deactivateArmed < 4000;
+    const de = el("button", "btn" + (armed ? " danger" : ""), armed ? "한 번 더 누르면 해제" : "이 PC에서 해제");
+    de.id = "licenseDeactivate";
+    de.onclick = async () => {
+      if (Date.now() - deactivateArmed >= 4000) {
+        deactivateArmed = Date.now();
+        render();
+        // 4초 안에 다시 누르지 않으면 원래 버튼으로 되돌린다.
+        setTimeout(() => {
+          if (tab === "license" && deactivateArmed && Date.now() - deactivateArmed >= 4000) renderUnlessBusy();
+        }, 4100);
+        return;
+      }
+      deactivateArmed = 0;
+      try {
+        const r = await deactivateLicense();
+        licenseError = "";
+        status(`이 PC에서 라이선스를 해제했어요 · 현재 ${PLAN_LABEL[r.plan] || r.plan}`);
+      } catch (err) {
+        licenseError = String(err && err.message ? err.message : err);
+      }
+      render();
+    };
+    actWrap.appendChild(de);
+  }
+  bodyEl.appendChild(actWrap);
+  const errLine = el("div", "store-err", licenseError);
+  errLine.id = "licenseError";
+  if (!licenseError) errLine.style.display = "none";
+  bodyEl.appendChild(errLine);
+
+  bodyEl.appendChild(el("div", "section-title", "다른 PC로 옮기기"));
+  bodyEl.appendChild(
+    el(
+      "p",
+      "store-note",
+      "키 하나로 PC 3대까지 쓸 수 있어요. 옮길 때는 이 PC에서 [이 PC에서 해제]를 누른 뒤 새 PC의 설정 › 라이선스에 같은 키를 붙여 넣으세요. 오프라인 방식이라 해제는 자가 신고로 처리되며, 해제해도 메모는 그대로 남습니다."
     )
   );
 }
@@ -1203,6 +1436,7 @@ function render() {
   if (tab === "reminders") renderReminders();
   else if (tab === "templates") renderTemplates();
   else if (tab === "storage") renderStorage();
+  else if (tab === "license") renderLicense();
   else if (idx) renderIndex(idx);
   else renderCommon();
 }
@@ -1229,6 +1463,9 @@ document.addEventListener("pointerup", () => {
 });
 
 async function boot() {
+  await initEntitlements();
+  // 활성화·해제(이 창 또는 브로드캐스트) 후 한도·탭 표시를 다시 그린다.
+  onEntitlements(() => renderUnlessBusy());
   await initStore(async (_s, meta) => {
     // 외부/타 창 저장의 darkMode 변경을 즉시 반영 — html.dark 토글만이라
     // 입력 중인 컨트롤의 DOM을 건드리지 않는다.
@@ -1245,6 +1482,10 @@ async function boot() {
     else if (t === "reminders") tab = "reminders";
     else if (t === "templates") tab = "templates";
     else if (t === "storage") tab = "storage";
+    else if (t === "license") {
+      tab = "license";
+      licenseHit = e.payload?.hit || null;
+    }
     renderUnlessBusy();
   });
   try {
@@ -1256,6 +1497,7 @@ async function boot() {
   else if (forcedTab === "reminders") tab = "reminders";
   else if (forcedTab === "templates") tab = "templates";
   else if (forcedTab === "storage") tab = "storage";
+  else if (forcedTab === "license") tab = "license";
   render();
   // T-1 — 저장이 멈춘 채 부팅했으면 저장 탭(배너·'새로 시작')부터 보여준다. handles의
   // open-tab 통지는 이 창의 리스너 등록보다 먼저 올 수 있어 여기서도 직접 확인한다.
